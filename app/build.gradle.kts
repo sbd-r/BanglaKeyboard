@@ -15,9 +15,28 @@ android {
         versionName = "1.0"
     }
 
+    // Release signing reads from environment variables (set from GitHub Secrets in CI).
+    // If they are missing, the release build falls back to the debug key so it still installs.
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    if (!ksPath.isNullOrEmpty()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (!ksPath.isNullOrEmpty()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
