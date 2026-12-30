@@ -1,16 +1,25 @@
 package com.example.bnkeyboard
 
+import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -18,13 +27,17 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.OutputStream
+import kotlin.math.min
 
-// Opens a document image, lets you sign at any spot, then shares or copies the result.
+// Opens a document image, lets you sign at any spot, then saves (PDF / JPG / PNG) or shares it.
 class SignEditorActivity : Activity() {
 
     private lateinit var doc: DocEditorView
     private lateinit var pad: SignaturePadView
     private val pickRequest = 101
+    private val storageRequest = 202
+    private var pendingExt: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,9 +50,10 @@ class SignEditorActivity : Activity() {
 
         // Top bar
         val top = row()
-        top.addView(btn("📂 ছবি বাছুন", COLOR_SPECIAL) { pickImage() }, cell(1f))
+        top.addView(btn("📂 ছবি", COLOR_SPECIAL) { pickImage() }, cell(1f))
         top.addView(btn("🗑 সরান", COLOR_SPECIAL) { doc.deleteSelected() }, cell(1f))
-        top.addView(btn("💾 শেয়ার", COLOR_ACCENT) { saveAndShare() }, cell(1f))
+        top.addView(btn("💾 সেভ", COLOR_ACCENT) { chooseSaveFormat() }, cell(1f))
+        top.addView(btn("📤 শেয়ার", COLOR_ACCENT) { shareImage() }, cell(1.2f))
         root.addView(top, block(dp(48)))
 
         // Document
@@ -93,6 +107,19 @@ class SignEditorActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == storageRequest) {
+            val ext = pendingExt
+            pendingExt = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && ext != null) {
+                saveAs(ext)
+            } else {
+                toast("সেভ করতে স্টোরেজ অনুমতি লাগবে")
+            }
+        }
+    }
+
     // Downscales very large photos so they fit in memory
     private fun loadBitmap(uri: Uri): Bitmap? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -119,7 +146,102 @@ class SignEditorActivity : Activity() {
         pad.clear()
     }
 
-    private fun saveAndShare() {
+    // ---------- Save as PDF / JPG / PNG ----------
+
+    private fun chooseSaveFormat() {
+        if (!doc.hasDocument()) {
+            toast("আগে একটি ছবি বাছুন")
+            return
+        }
+        val options = arrayOf("PDF হিসেবে সেভ", "JPG হিসেবে সেভ", "PNG হিসেবে সেভ")
+        AlertDialog.Builder(this)
+            .setTitle("কোন ফরম্যাটে সেভ করবেন?")
+            .setItems(options) { _, which ->
+                val ext = when (which) {
+                    0 -> "pdf"
+                    1 -> "jpg"
+                    else -> "png"
+                }
+                saveAs(ext)
+            }
+            .show()
+    }
+
+    private fun saveAs(ext: String) {
+        if (Build.VERSION.SDK_INT < 29 &&
+            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            pendingExt = ext
+            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), storageRequest)
+            return
+        }
+        val bmp = doc.exportBitmap() ?: return
+        val name = "signed_${System.currentTimeMillis()}.$ext"
+        val mime = when (ext) {
+            "pdf" -> "application/pdf"
+            "jpg" -> "image/jpeg"
+            else -> "image/png"
+        }
+        try {
+            val where = writeToDownloads(name, mime) { out -> writeFormat(bmp, ext, out) }
+            toast("সেভ হয়েছে: $where")
+        } catch (e: Exception) {
+            toast("সেভ করা যায়নি")
+        }
+    }
+
+    private fun writeFormat(bmp: Bitmap, ext: String, out: OutputStream) {
+        when (ext) {
+            "pdf" -> writePdf(bmp, out)
+            "jpg" -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            else -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+    }
+
+    // Whole document on one A4 page, scaled to fit, so nothing gets cut off
+    private fun writePdf(bmp: Bitmap, out: OutputStream) {
+        val pdf = PdfDocument()
+        val pageW = 595   // A4 width in points
+        val pageH = 842   // A4 height in points
+        val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
+        val scale = min(pageW.toFloat() / bmp.width, pageH.toFloat() / bmp.height)
+        val w = bmp.width * scale
+        val h = bmp.height * scale
+        val left = (pageW - w) / 2f
+        val top = (pageH - h) / 2f
+        page.canvas.drawColor(Color.WHITE)
+        page.canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), null)
+        pdf.finishPage(page)
+        pdf.writeTo(out)
+        pdf.close()
+    }
+
+    // Saves into the Downloads folder and returns a readable location
+    private fun writeToDownloads(name: String, mime: String, write: (OutputStream) -> Unit): String {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("insert failed")
+            contentResolver.openOutputStream(uri)?.use(write) ?: throw IllegalStateException("no stream")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            contentResolver.update(uri, values, null, null)
+            return "Downloads/$name"
+        } else {
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            val file = File(dir, name)
+            file.outputStream().use(write)
+            return file.absolutePath
+        }
+    }
+
+    // ---------- Share ----------
+
+    private fun shareImage() {
         val result = doc.exportBitmap()
         if (result == null) {
             toast("আগে একটি ছবি বাছুন")
@@ -131,7 +253,6 @@ class SignEditorActivity : Activity() {
             file.outputStream().use { result.compress(Bitmap.CompressFormat.PNG, 100, it) }
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
 
-            // Copy to clipboard too, so it can be pasted straight into the app you are typing in
             val clip = ClipData.newUri(contentResolver, "signed document", uri)
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
 
@@ -143,7 +264,7 @@ class SignEditorActivity : Activity() {
             }
             startActivity(Intent.createChooser(share, "সই করা নথি শেয়ার করুন"))
         } catch (e: Exception) {
-            toast("সংরক্ষণ করা যায়নি")
+            toast("শেয়ার করা যায়নি")
         }
     }
 

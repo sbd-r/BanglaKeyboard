@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A pen writing a signature: stays inside the adaptive icon safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- pen body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M68,24 L84,40 L46,78 L30,62 Z" />
+    <!-- grip band -->
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M68,24 L84,40 L79,45 L63,29 Z" />
+    <!-- nib -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,62 L46,78 L26,86 Z" />
+    <path
+        android:fillColor="#1E3A8A"
+        android:pathData="M30,62 L35,67 L26,86 Z" />
+</vector>
