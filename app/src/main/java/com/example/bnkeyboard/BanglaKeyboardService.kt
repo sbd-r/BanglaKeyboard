@@ -92,6 +92,7 @@ class BanglaKeyboardService : InputMethodService() {
             "🎤 ভয়েস" to { startVoice() },
             "✨ এআই" to { toggleMode(Mode.AI) },
             "🖊 সই" to { toggleMode(Mode.SIGN) },
+            "📄 নথি" to { openDocEditor() },
             "📋 পেস্ট" to { pasteClipboard() }
         )
         chips.forEach { (label, action) ->
@@ -423,6 +424,17 @@ class BanglaKeyboardService : InputMethodService() {
             }
         } catch (e: Exception) {
             toast("সই সংরক্ষণ করা যায়নি")
+        }
+    }
+
+    // ---------- Document signing ----------
+
+    private fun openDocEditor() {
+        val intent = Intent(this, SignEditorActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("নথি সম্পাদক খোলা যায়নি")
         }
     }
 

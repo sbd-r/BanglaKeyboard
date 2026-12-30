@@ -28,6 +28,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Document signing editor, opened from the keyboard's 📄 button -->
+        <activity
+            android:name=".SignEditorActivity"
+            android:label="নথিতে সই"
+            android:exported="false" />
+
         <service
             android:name=".BanglaKeyboardService"
             android:label="@string/app_name"
@@ -41,7 +47,7 @@
                 android:resource="@xml/method" />
         </service>
 
-        <!-- Shares the signature image with the app you are typing into -->
+        <!-- Shares generated images with other apps -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
