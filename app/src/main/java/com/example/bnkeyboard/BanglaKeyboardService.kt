@@ -2,11 +2,14 @@ package com.example.bnkeyboard
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -28,6 +31,10 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import androidx.core.view.inputmethod.InputConnectionCompat
+import androidx.core.view.inputmethod.InputContentInfoCompat
+import java.io.File
 
 private data class AiApp(val name: String, val pkg: String, val webUrl: String)
 
@@ -39,7 +46,7 @@ private val AI_APPS = listOf(
 
 class BanglaKeyboardService : InputMethodService() {
 
-    private enum class Mode { BANGLA, ENGLISH, SYMBOLS, EMOJI, AI }
+    private enum class Mode { BANGLA, ENGLISH, SYMBOLS, EMOJI, AI, SIGN }
 
     private var letterMode = Mode.BANGLA   // remembers Bangla or English while in other modes
     private var mode = Mode.BANGLA
@@ -48,6 +55,7 @@ class BanglaKeyboardService : InputMethodService() {
 
     private lateinit var root: LinearLayout
     private lateinit var body: LinearLayout
+    private var signPad: SignaturePadView? = null
     private var recognizer: SpeechRecognizer? = null
     private val prefs by lazy { getSharedPreferences("bk_prefs", Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
@@ -76,17 +84,18 @@ class BanglaKeyboardService : InputMethodService() {
         super.onDestroy()
     }
 
-    // ---------- Toolbar: voice, AI, paste ----------
+    // ---------- Toolbar: voice, AI, signature, paste ----------
 
     private fun buildToolbar(): LinearLayout {
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chips = listOf(
             "🎤 ভয়েস" to { startVoice() },
-            "✨ এআই" to { toggleAi() },
+            "✨ এআই" to { toggleMode(Mode.AI) },
+            "🖊 সই" to { toggleMode(Mode.SIGN) },
             "📋 পেস্ট" to { pasteClipboard() }
         )
         chips.forEach { (label, action) ->
-            val b = styledButton(label, 14f, COLOR_SPECIAL, action)
+            val b = styledButton(label, 13f, COLOR_SPECIAL, action)
             bar.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                 setMargins(dp(2), 0, dp(2), dp(2))
             })
@@ -94,8 +103,8 @@ class BanglaKeyboardService : InputMethodService() {
         return bar
     }
 
-    private fun toggleAi() {
-        mode = if (mode == Mode.AI) letterMode else Mode.AI
+    private fun toggleMode(target: Mode) {
+        mode = if (mode == target) letterMode else target
         render()
     }
 
@@ -110,6 +119,10 @@ class BanglaKeyboardService : InputMethodService() {
             }
             Mode.AI -> {
                 body.addView(buildAiPanel())
+                return
+            }
+            Mode.SIGN -> {
+                body.addView(buildSignPanel())
                 return
             }
             else -> {
@@ -200,6 +213,30 @@ class BanglaKeyboardService : InputMethodService() {
         return panel
     }
 
+    // Pen-style signature pad. Draw anywhere on the pad, then insert it into the current field.
+    private fun buildSignPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val pad = signPad ?: SignaturePadView(this).also { signPad = it }
+        (pad.parent as? ViewGroup)?.removeView(pad)   // detach from a previous panel
+        panel.addView(pad, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(180)).apply {
+            setMargins(dp(2), dp(2), dp(2), dp(4))
+        })
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(styledButton("🗑 মুছুন", 15f, COLOR_SPECIAL) { pad.clear() }, weighted(1f))
+        row.addView(styledButton("✍ সই বসান", 15f, COLOR_ACCENT) { insertSignature() }, weighted(2f))
+        row.addView(styledButton("⌨ ফিরুন", 15f, COLOR_SPECIAL) {
+            mode = letterMode
+            render()
+        }, weighted(1f))
+        panel.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
+        return panel
+    }
+
     // ---------- Keys ----------
 
     private fun makeKey(token: String, label: String): Button {
@@ -253,6 +290,11 @@ class BanglaKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) }
+        }
+
+    private fun weighted(w: Float): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, w).apply {
+            setMargins(dp(2), dp(2), dp(2), dp(2))
         }
 
     private fun startRepeat() {
@@ -336,9 +378,52 @@ class BanglaKeyboardService : InputMethodService() {
         prefs.getString(PREF_RECENT, "").orEmpty().split("|").filter { it.isNotEmpty() }
 
     private fun pushRecent(emoji: String) {
-        if (emoji.length > 16) return   // only emoji-sized tokens
         val list = (listOf(emoji) + recentEmojis().filter { it != emoji }).take(10)
         prefs.edit().putString(PREF_RECENT, list.joinToString("|")).apply()
+    }
+
+    // ---------- Signature ----------
+
+    // Saves the drawn signature as a PNG and inserts it. If the app does not accept
+    // images, the signature is copied to the clipboard so it can be pasted instead.
+    private fun insertSignature() {
+        val pad = signPad ?: return
+        if (!pad.hasInk()) {
+            toast("আগে সই করুন")
+            return
+        }
+        try {
+            val dir = File(cacheDir, "signatures").apply { mkdirs() }
+            val file = File(dir, "signature.png")
+            file.outputStream().use { out ->
+                pad.toBitmap().compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+
+            val ic = currentInputConnection
+            val info = InputContentInfoCompat(
+                uri,
+                ClipDescription("signature", arrayOf("image/png")),
+                null
+            )
+            val inserted = ic != null && InputConnectionCompat.commitContent(
+                ic,
+                currentInputEditorInfo,
+                info,
+                InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+                null
+            )
+
+            if (inserted) {
+                toast("সই বসানো হয়েছে")
+            } else {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newUri(contentResolver, "signature", uri))
+                toast("এই অ্যাপে ছবি বসানো যাচ্ছে না। সই কপি হয়েছে, পেস্ট করুন")
+            }
+        } catch (e: Exception) {
+            toast("সই সংরক্ষণ করা যায়নি")
+        }
     }
 
     // ---------- Clipboard & AI apps ----------
