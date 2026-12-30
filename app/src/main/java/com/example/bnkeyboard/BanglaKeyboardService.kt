@@ -89,11 +89,12 @@ class BanglaKeyboardService : InputMethodService() {
     private fun buildToolbar(): LinearLayout {
         val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val chips = listOf(
-            "🎤 ভয়েস" to { startVoice() },
+            "🎤" to { startVoice() },
             "✨ এআই" to { toggleMode(Mode.AI) },
-            "🖊 সই" to { toggleMode(Mode.SIGN) },
+            "✍ সই" to { insertSavedSignature() },
+            "🖊 আঁকুন" to { toggleMode(Mode.SIGN) },
             "📄 নথি" to { openDocEditor() },
-            "📋 পেস্ট" to { pasteClipboard() }
+            "📋" to { pasteClipboard() }
         )
         chips.forEach { (label, action) ->
             val b = styledButton(label, 13f, COLOR_SPECIAL, action)
@@ -228,8 +229,9 @@ class BanglaKeyboardService : InputMethodService() {
         })
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(styledButton("🗑 মুছুন", 15f, COLOR_SPECIAL) { pad.clear() }, weighted(1f))
-        row.addView(styledButton("✍ সই বসান", 15f, COLOR_ACCENT) { insertSignature() }, weighted(2f))
+        row.addView(styledButton("🗑", 15f, COLOR_SPECIAL) { pad.clear() }, weighted(1f))
+        row.addView(styledButton("💾 সেভ", 15f, COLOR_SPECIAL) { saveForKeyboard(pad) }, weighted(1.2f))
+        row.addView(styledButton("✍ বসান", 15f, COLOR_ACCENT) { insertSignature() }, weighted(1.6f))
         row.addView(styledButton("⌨ ফিরুন", 15f, COLOR_SPECIAL) {
             mode = letterMode
             render()
@@ -424,6 +426,47 @@ class BanglaKeyboardService : InputMethodService() {
             }
         } catch (e: Exception) {
             toast("সই সংরক্ষণ করা যায়নি")
+        }
+    }
+
+    // ---------- Saved signature: one-tap insert ----------
+
+    // Keeps the drawn signature (transparent) so the ✍ button can insert it later
+    private fun saveForKeyboard(pad: SignaturePadView) {
+        val ink = pad.toInkBitmap()
+        if (ink == null) {
+            toast("আগে সই করুন")
+            return
+        }
+        SignatureStore.save(this, ink)
+        toast("সই সংরক্ষিত হয়েছে। ✍ বাটনে চাপলে বসবে")
+    }
+
+    private fun insertSavedSignature() {
+        if (!SignatureStore.exists(this)) {
+            toast("আগে 🖊 আঁকুন থেকে সই করে 💾 সেভ করুন")
+            return
+        }
+        insertImageOrCopy(SignatureStore.uri(this))
+    }
+
+    // Inserts an image into the current field. If the app does not accept images, copies it instead.
+    private fun insertImageOrCopy(uri: Uri) {
+        val ic = currentInputConnection
+        val info = InputContentInfoCompat(uri, ClipDescription("signature", arrayOf("image/png")), null)
+        val ok = ic != null && InputConnectionCompat.commitContent(
+            ic,
+            currentInputEditorInfo,
+            info,
+            InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,
+            null
+        )
+        if (ok) {
+            toast("সই বসানো হয়েছে")
+        } else {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newUri(contentResolver, "signature", uri))
+            toast("এই অ্যাপে ছবি বসানো যাচ্ছে না। কপি হয়েছে, পেস্ট করুন")
         }
     }
 

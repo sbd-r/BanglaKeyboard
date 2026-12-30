@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -52,6 +54,18 @@ class MainActivity : Activity() {
             setOnClickListener { requestMic() }
         })
 
+        layout.addView(Button(this).apply {
+            text = "ভাসমান সই বাটন চালু করুন"
+            setOnClickListener { startFloating() }
+        })
+
+        layout.addView(Button(this).apply {
+            text = "ভাসমান সই বাটন বন্ধ করুন"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, FloatingSignService::class.java))
+            }
+        })
+
         layout.addView(EditText(this).apply {
             hint = "এখানে টাইপ করে পরীক্ষা করুন"
         })
@@ -63,6 +77,22 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
         }
+    }
+
+    // Floating button needs "display over other apps" permission
+    private fun startFloating() {
+        if (!Settings.canDrawOverlays(this)) {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+            )
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
+        }
+        val intent = Intent(this, FloatingSignService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
 
     override fun onStart() {
