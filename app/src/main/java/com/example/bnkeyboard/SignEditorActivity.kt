@@ -13,16 +13,18 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.RectF
-import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
-import android.view.ViewGroup
-import android.widget.Button
+import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -30,68 +32,60 @@ import java.io.File
 import java.io.OutputStream
 import kotlin.math.min
 
-// Opens a document image, lets you sign at any spot, then saves (PDF / JPG / PNG) or shares it.
+// The main editor. Opens images and PDFs (from a file manager, gallery or share sheet),
+// lets you place signatures, then saves as PDF / JPG / PNG or shares.
 class SignEditorActivity : Activity() {
 
     private lateinit var doc: DocEditorView
     private lateinit var pad: SignaturePadView
+    private lateinit var pagerBox: LinearLayout
+    private lateinit var pageLabel: TextView
+    private lateinit var hintLabel: TextView
+
+    private var pfd: ParcelFileDescriptor? = null
+    private var pendingExt: String? = null
     private val pickRequest = 101
     private val storageRequest = 202
-    private var pendingExt: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(28, 28, 34))
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-        }
-
-        // Top bar
-        val top = row()
-        top.addView(btn("📂 ছবি", COLOR_SPECIAL) { pickImage() }, cell(1f))
-        top.addView(btn("🗑 সরান", COLOR_SPECIAL) { doc.deleteSelected() }, cell(1f))
-        top.addView(btn("💾 সেভ", COLOR_ACCENT) { chooseSaveFormat() }, cell(1f))
-        top.addView(btn("📤 শেয়ার", COLOR_ACCENT) { shareImage() }, cell(1.2f))
-        root.addView(top, block(dp(48)))
-
-        // Document
-        doc = DocEditorView(this)
-        root.addView(doc, block(0, 1f))
-
-        root.addView(TextView(this).apply {
-            text = "সই টেনে জায়গামতো সরান, দুই আঙুলে ছোট-বড় করুন"
-            setTextColor(COLOR_MUTED)
-            textSize = 12f
-            setPadding(dp(4), dp(4), dp(4), dp(2))
-        })
-
-        // Pen controls: colour and thickness
-        val controls = row()
-        listOf(Color.BLACK, Color.rgb(30, 80, 220), Color.rgb(220, 40, 40), Color.rgb(20, 130, 60))
-            .forEach { c -> controls.addView(btn("", c) { pad.inkColor = c }, cell(1f)) }
-        listOf("চিকন" to 2f, "মাঝারি" to 4f, "মোটা" to 8f).forEach { (label, w) ->
-            controls.addView(btn(label, COLOR_SPECIAL) { pad.inkWidthDp = w }, cell(1.3f))
-        }
-        root.addView(controls, block(dp(44)))
-
-        // Signing pad
-        pad = SignaturePadView(this)
-        root.addView(pad, block(dp(150)))
-
-        val actions = row()
-        actions.addView(btn("🧹 পরিষ্কার", COLOR_SPECIAL) { pad.clear() }, cell(1f))
-        actions.addView(btn("✍ সই বসান", COLOR_ACCENT) { placeSignature() }, cell(2f))
-        root.addView(actions, block(dp(48)))
-
-        setContentView(root)
+        setContentView(buildUi())
+        handleIncoming(intent)
     }
 
-    private fun pickImage() {
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent != null) handleIncoming(intent)
+    }
+
+    override fun onDestroy() {
+        doc.release()
+        pfd?.close()
+        pfd = null
+        super.onDestroy()
+    }
+
+    // ---------- Opening files ----------
+
+    private fun handleIncoming(intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data
+                if (uri != null) openUri(uri, intent.type) else pickFile()
+            }
+            Intent.ACTION_SEND -> {
+                val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                if (uri != null) openUri(uri, intent.type) else pickFile()
+            }
+            else -> if (!doc.hasDocument()) pickFile()
+        }
+    }
+
+    private fun pickFile() {
         startActivityForResult(
             Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "image/*"
+                type = "*/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "application/pdf"))
                 addCategory(Intent.CATEGORY_OPENABLE)
             },
             pickRequest
@@ -101,22 +95,32 @@ class SignEditorActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == pickRequest && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            val bmp = loadBitmap(uri)
-            if (bmp == null) toast("ছবিটি খোলা যায়নি") else doc.setDocument(bmp)
+            data?.data?.let { openUri(it, null) }
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == storageRequest) {
-            val ext = pendingExt
-            pendingExt = null
-            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && ext != null) {
-                saveAs(ext)
+    private fun openUri(uri: Uri, typeHint: String?) {
+        val mime = typeHint?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?: contentResolver.getType(uri).orEmpty()
+        try {
+            val isPdf = mime == "application/pdf" || uri.toString().endsWith(".pdf", ignoreCase = true)
+            val src: PageSource
+            var oldPfd: ParcelFileDescriptor? = null
+            if (isPdf) {
+                val descriptor = contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw IllegalStateException("no descriptor")
+                oldPfd = pfd
+                pfd = descriptor
+                src = PdfSource(PdfRenderer(descriptor))
             } else {
-                toast("সেভ করতে স্টোরেজ অনুমতি লাগবে")
+                val bmp = loadBitmap(uri) ?: throw IllegalStateException("no bitmap")
+                src = ImageSource(bmp)
             }
+            doc.setSource(src)
+            oldPfd?.close()
+            updatePager()
+        } catch (e: Exception) {
+            toast("ফাইলটি খোলা যায়নি")
         }
     }
 
@@ -132,90 +136,127 @@ class SignEditorActivity : Activity() {
         null
     }
 
-    private fun placeSignature() {
+    // ---------- Signing ----------
+
+    private fun placePad() {
         if (!doc.hasDocument()) {
-            toast("আগে একটি ছবি বাছুন")
+            toast("আগে একটি ফাইল খুলুন")
             return
         }
         val ink = pad.toInkBitmap()
         if (ink == null) {
-            toast("আগে সই করুন")
+            toast("আগে সই আঁকুন")
             return
         }
         doc.addSignature(ink)
         pad.clear()
+        hintLabel.text = "সইটি টেনে জায়গামতো সরান। দুই আঙুলে ছোট-বড় করুন"
+    }
+
+    private fun saveSignatureFromPad() {
+        val ink = pad.toInkBitmap()
+        if (ink == null) {
+            toast("আগে সই আঁকুন")
+            return
+        }
+        SignatureStore.save(this, ink)
+        toast("সই সংরক্ষিত হয়েছে। এখন 📌 দিয়ে এক ট্যাপে বসাতে পারবেন")
+    }
+
+    private fun placeSaved() {
+        if (!doc.hasDocument()) {
+            toast("আগে একটি ফাইল খুলুন")
+            return
+        }
+        if (!SignatureStore.exists(this)) {
+            toast("আগে সই আঁকুন ও 🖋 সেভ করুন")
+            return
+        }
+        val bmp = BitmapFactory.decodeFile(SignatureStore.file(this).absolutePath)
+        if (bmp == null) toast("সংরক্ষিত সই পড়া যাচ্ছে না") else doc.addSignature(bmp)
+    }
+
+    private fun updatePager() {
+        pagerBox.visibility = if (doc.pageCount > 1) View.VISIBLE else View.GONE
+        pageLabel.text = "${bn(doc.currentPage + 1)} / ${bn(doc.pageCount)}"
     }
 
     // ---------- Save as PDF / JPG / PNG ----------
 
     private fun chooseSaveFormat() {
         if (!doc.hasDocument()) {
-            toast("আগে একটি ছবি বাছুন")
+            toast("আগে একটি ফাইল খুলুন")
             return
         }
-        val options = arrayOf("PDF হিসেবে সেভ", "JPG হিসেবে সেভ", "PNG হিসেবে সেভ")
+        val options = arrayOf("PDF (সব পৃষ্ঠা)", "JPG (বর্তমান পৃষ্ঠা)", "PNG (বর্তমান পৃষ্ঠা)")
         AlertDialog.Builder(this)
             .setTitle("কোন ফরম্যাটে সেভ করবেন?")
             .setItems(options) { _, which ->
-                val ext = when (which) {
-                    0 -> "pdf"
-                    1 -> "jpg"
-                    else -> "png"
-                }
-                saveAs(ext)
+                saveDocument(
+                    when (which) {
+                        0 -> "pdf"
+                        1 -> "jpg"
+                        else -> "png"
+                    }
+                )
             }
             .show()
     }
 
-    private fun saveAs(ext: String) {
+    private fun saveDocument(ext: String) {
         if (Build.VERSION.SDK_INT < 29 &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             pendingExt = ext
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), storageRequest)
             return
         }
-        val bmp = doc.exportBitmap() ?: return
-        val name = "signed_${System.currentTimeMillis()}.$ext"
         val mime = when (ext) {
             "pdf" -> "application/pdf"
             "jpg" -> "image/jpeg"
             else -> "image/png"
         }
+        val name = "swakkhor_${System.currentTimeMillis()}.$ext"
         try {
-            val where = writeToDownloads(name, mime) { out -> writeFormat(bmp, ext, out) }
+            val where = writeToDownloads(name, mime) { out ->
+                if (ext == "pdf") {
+                    writePdf(out)
+                } else {
+                    val bmp = doc.exportPage(doc.currentPage, 2000)
+                        ?: throw IllegalStateException("no page")
+                    val format = if (ext == "jpg") Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+                    bmp.compress(format, if (ext == "jpg") 92 else 100, out)
+                    bmp.recycle()
+                }
+            }
             toast("সেভ হয়েছে: $where")
         } catch (e: Exception) {
             toast("সেভ করা যায়নি")
         }
     }
 
-    private fun writeFormat(bmp: Bitmap, ext: String, out: OutputStream) {
-        when (ext) {
-            "pdf" -> writePdf(bmp, out)
-            "jpg" -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
-            else -> bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-        }
-    }
-
-    // Whole document on one A4 page, scaled to fit, so nothing gets cut off
-    private fun writePdf(bmp: Bitmap, out: OutputStream) {
+    // Every page on A4, scaled to fit, so nothing gets cut off
+    private fun writePdf(out: OutputStream) {
         val pdf = PdfDocument()
-        val pageW = 595   // A4 width in points
-        val pageH = 842   // A4 height in points
-        val page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, 1).create())
-        val scale = min(pageW.toFloat() / bmp.width, pageH.toFloat() / bmp.height)
-        val w = bmp.width * scale
-        val h = bmp.height * scale
-        val left = (pageW - w) / 2f
-        val top = (pageH - h) / 2f
-        page.canvas.drawColor(Color.WHITE)
-        page.canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), null)
-        pdf.finishPage(page)
+        val pageW = 595
+        val pageH = 842
+        for (i in 0 until doc.pageCount) {
+            val bmp = doc.exportPage(i, 1800) ?: continue
+            val pdfPage = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, i + 1).create())
+            val scale = min(pageW.toFloat() / bmp.width, pageH.toFloat() / bmp.height)
+            val w = bmp.width * scale
+            val h = bmp.height * scale
+            val left = (pageW - w) / 2f
+            val top = (pageH - h) / 2f
+            pdfPage.canvas.drawColor(Color.WHITE)
+            pdfPage.canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), null)
+            pdf.finishPage(pdfPage)
+            bmp.recycle()
+        }
         pdf.writeTo(out)
         pdf.close()
     }
 
-    // Saves into the Downloads folder and returns a readable location
+    // Saves into Downloads and returns a readable location
     private fun writeToDownloads(name: String, mime: String, write: (OutputStream) -> Unit): String {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
@@ -239,23 +280,35 @@ class SignEditorActivity : Activity() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == storageRequest) {
+            val ext = pendingExt
+            pendingExt = null
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && ext != null) {
+                saveDocument(ext)
+            } else {
+                toast("সেভ করতে স্টোরেজ অনুমতি লাগবে")
+            }
+        }
+    }
+
     // ---------- Share ----------
 
-    private fun shareImage() {
-        val result = doc.exportBitmap()
-        if (result == null) {
-            toast("আগে একটি ছবি বাছুন")
+    private fun shareCurrent() {
+        val bmp = doc.exportPage(doc.currentPage, 2000)
+        if (bmp == null) {
+            toast("আগে একটি ফাইল খুলুন")
             return
         }
         try {
             val dir = File(cacheDir, "signed").apply { mkdirs() }
-            val file = File(dir, "signed_document.png")
-            file.outputStream().use { result.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val file = File(dir, "swakkhor_share.png")
+            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-
             val clip = ClipData.newUri(contentResolver, "signed document", uri)
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
-
             val share = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
@@ -268,45 +321,68 @@ class SignEditorActivity : Activity() {
         }
     }
 
-    // ---------- small UI helpers ----------
+    // ---------- UI ----------
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+    private fun buildUi(): View {
+        doc = DocEditorView(this)
+        pad = SignaturePadView(this)
+        pageLabel = label("", 13f, Theme.MUTED)
+        hintLabel = label("ফাইল খুলে সই বসান। PDF হলে ◀ ▶ দিয়ে পৃষ্ঠা বদলান", 12f, Theme.MUTED)
 
-    private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-
-    private fun cell(weight: Float) = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight).apply {
-        setMargins(dp(2), dp(2), dp(2), dp(2))
-    }
-
-    private fun block(height: Int, weight: Float = 0f) =
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height, weight).apply {
-            setMargins(dp(2), dp(2), dp(2), dp(2))
+        pagerBox = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            addView(pill("◀", Theme.SURFACE_HI, sp = 14f) {
+                doc.goToPage(doc.currentPage - 1)
+                updatePager()
+            }, cellLp(1f))
+            addView(pageLabel.apply { gravity = Gravity.CENTER }, cellLp(1.4f))
+            addView(pill("▶", Theme.SURFACE_HI, sp = 14f) {
+                doc.goToPage(doc.currentPage + 1)
+                updatePager()
+            }, cellLp(1f))
         }
 
-    private fun btn(label: String, color: Int, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 14f
-        setTextColor(Color.WHITE)
-        setPadding(0, 0, 0, 0)
-        minWidth = 0
-        minimumWidth = 0
-        minHeight = 0
-        minimumHeight = 0
-        stateListAnimator = null
-        background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(10).toFloat()
-            setColor(color)
+        val top = row()
+        top.addView(pill("←", Theme.SURFACE_HI, sp = 18f) { finish() }, cellLp(1f))
+        top.addView(pill("📂", Theme.SURFACE_HI, sp = 16f) { pickFile() }, cellLp(1f))
+        top.addView(pill("💾", Theme.ACCENT, sp = 16f) { chooseSaveFormat() }, cellLp(1f))
+        top.addView(pill("📤", Theme.ACCENT, sp = 16f) { shareCurrent() }, cellLp(1f))
+
+        // Colour and thickness
+        val styles = row()
+        listOf(Color.BLACK, Color.rgb(45, 95, 210), Color.rgb(220, 50, 60), Color.rgb(25, 140, 70))
+            .forEach { c -> styles.addView(pill("", c, sp = 12f) { pad.inkColor = c }, cellLp(1f)) }
+        styles.addView(pill("চিকন", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 2f }, cellLp(1.3f))
+        styles.addView(pill("মাঝারি", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 4f }, cellLp(1.3f))
+        styles.addView(pill("মোটা", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 8f }, cellLp(1.3f))
+
+        val actions = row()
+        actions.addView(pill("🧹", Theme.SURFACE_HI, sp = 14f) { pad.clear() }, cellLp(0.9f))
+        actions.addView(pill("🖋 সেভ", Theme.SURFACE_HI, sp = 13f) { saveSignatureFromPad() }, cellLp(1.2f))
+        actions.addView(pill("📌 সংরক্ষিত", Theme.SURFACE_HI, sp = 13f) { placeSaved() }, cellLp(1.5f))
+        actions.addView(pill("✍ বসান", Theme.ACCENT, sp = 14f) { placePad() }, cellLp(1.3f))
+
+        val tools = card()
+        tools.addView(styles, blockLp(dp(46)))
+        tools.addView(pad, blockLp(dp(150)).apply { topMargin = dp(8) })
+        tools.addView(actions, blockLp(dp(50)).apply { topMargin = dp(8) })
+
+        val title = label("নথিতে সই", 22f, Theme.TEXT, bold = true)
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.BG)
+            setPadding(dp(12), dp(14), dp(12), dp(12))
+            addView(title)
+            addView(top, blockLp(dp(50)).apply { topMargin = dp(10) })
+            addView(pagerBox, blockLp(dp(42)))
+            addView(doc, blockLp(0, 1f).apply { topMargin = dp(6) })
+            addView(hintLabel.apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
+            addView(tools)
         }
-        setOnClickListener { onClick() }
+        return content
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-
-    companion object {
-        private val COLOR_SPECIAL: Int = Color.rgb(61, 61, 75)
-        private val COLOR_ACCENT: Int = Color.rgb(79, 140, 255)
-        private val COLOR_MUTED: Int = Color.rgb(154, 154, 168)
-    }
 }

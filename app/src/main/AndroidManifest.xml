@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Voice typing -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
     <!-- Saving to Downloads on Android 9 and below -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -15,21 +12,12 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- Lets the app detect installed AI apps (Android 11+) and the speech service -->
-    <queries>
-        <package android:name="com.anthropic.claude" />
-        <package android:name="com.google.android.apps.bard" />
-        <package android:name="com.openai.chatgpt" />
-        <intent>
-            <action android:name="android.speech.RecognitionService" />
-        </intent>
-    </queries>
-
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:supportsRtl="true">
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
         <activity
             android:name=".MainActivity"
@@ -40,24 +28,33 @@
             </intent-filter>
         </activity>
 
-        <!-- Document signing editor, opened from the keyboard's 📄 button -->
+        <!-- Opens images and PDFs from file managers, gallery and share sheets -->
         <activity
             android:name=".SignEditorActivity"
-            android:label="নথিতে সই"
-            android:exported="false" />
-
-        <service
-            android:name=".BanglaKeyboardService"
-            android:label="@string/app_name"
-            android:permission="android.permission.BIND_INPUT_METHOD"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:label="@string/app_name">
             <intent-filter>
-                <action android:name="android.view.InputMethod" />
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
             </intent-filter>
-            <meta-data
-                android:name="android.view.im"
-                android:resource="@xml/method" />
-        </service>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
 
         <!-- Floating ✍ button that stays on top of other apps -->
         <service
