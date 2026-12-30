@@ -77,7 +77,7 @@ class SignEditorActivity : Activity() {
                 val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                 if (uri != null) openUri(uri, intent.type) else pickFile()
             }
-            else -> if (!doc.hasDocument()) pickFile()
+            else -> if (intent.getBooleanExtra(EXTRA_PICK, false) || !doc.hasDocument()) pickFile()
         }
     }
 
@@ -347,6 +347,7 @@ class SignEditorActivity : Activity() {
         top.addView(pill("←", Theme.SURFACE_HI, sp = 18f) { finish() }, cellLp(1f))
         top.addView(pill("📂", Theme.SURFACE_HI, sp = 16f) { pickFile() }, cellLp(1f))
         top.addView(pill("💾", Theme.ACCENT, sp = 16f) { chooseSaveFormat() }, cellLp(1f))
+        top.addView(pill("↻", Theme.SURFACE_HI, sp = 18f) { doc.rotateSelected() }, cellLp(1f))
         top.addView(pill("📤", Theme.ACCENT, sp = 16f) { shareCurrent() }, cellLp(1f))
 
         // Colour and thickness
@@ -385,4 +386,9 @@ class SignEditorActivity : Activity() {
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
+    companion object {
+        // Set by the floating button: open straight into the photo/PDF picker
+        const val EXTRA_PICK = "pick_file"
+    }
 }

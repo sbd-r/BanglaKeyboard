@@ -12,7 +12,9 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -33,6 +35,7 @@ class FloatingSignService : Service() {
     private var bubble: View? = null
     private var panel: View? = null
     private val tapTimes = mutableListOf<Long>()
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -101,6 +104,12 @@ class FloatingSignService : Service() {
         var startX = 0
         var startY = 0
         var moved = false
+        // Long press opens the signature pad over the screen
+        var longPressed = false
+        val longPress = Runnable {
+            longPressed = true
+            showPanel()
+        }
         view.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -109,18 +118,26 @@ class FloatingSignService : Service() {
                     startX = lp.x
                     startY = lp.y
                     moved = false
+                    handler.postDelayed(longPress, 600)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downRawX
                     val dy = e.rawY - downRawY
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        moved = true
+                        handler.removeCallbacks(longPress)
+                    }
                     if (moved) {
                         lp.x = startX + dx.toInt()
                         lp.y = startY + dy.toInt()
                         wm.updateViewLayout(view, lp)
                     }
                 }
-                MotionEvent.ACTION_UP -> if (!moved) onBubbleTap()
+                MotionEvent.ACTION_UP -> {
+                    handler.removeCallbacks(longPress)
+                    if (!moved && !longPressed) onBubbleTap()
+                    longPressed = false
+                }
             }
             true
         }
@@ -140,7 +157,19 @@ class FloatingSignService : Service() {
         while (tapTimes.size > 3) tapTimes.removeAt(0)
         if (tapTimes.size == 3 && now - tapTimes[0] <= 700) {
             tapTimes.clear()
-            showPanel()
+            openEditor()
+        }
+    }
+
+    // Opens the editor straight at the photo/PDF picker
+    private fun openEditor() {
+        val intent = Intent(this, SignEditorActivity::class.java)
+            .putExtra(SignEditorActivity.EXTRA_PICK, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            toast("স্বাক্ষর অ্যাপ খোলা যায়নি")
         }
     }
 

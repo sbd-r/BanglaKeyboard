@@ -12,9 +12,15 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import kotlin.math.min
 
-// A signature on a page. Position and width are fractions of the page,
+// A signature on a page. Position and width are fractions of the page, and angle is in degrees,
 // so the same layout is kept whatever the display or export size is.
-class PlacedSignature(val bitmap: Bitmap, var cx: Float, var cy: Float, var widthFrac: Float)
+class PlacedSignature(
+    val bitmap: Bitmap,
+    var cx: Float,
+    var cy: Float,
+    var widthFrac: Float,
+    var angle: Float = 0f
+)
 
 class DocEditorView(context: Context) : View(context) {
 
@@ -36,12 +42,11 @@ class DocEditorView(context: Context) : View(context) {
     private var lastX = 0f
     private var lastY = 0f
     private var dragging = false
+    private var lastPairAngle = 0.0
 
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(79, 140, 255)
         style = Paint.Style.STROKE
-        strokeWidth = 2f * density
-        pathEffect = DashPathEffect(floatArrayOf(10f * density, 8f * density), 0f)
     }
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
@@ -110,6 +115,12 @@ class DocEditorView(context: Context) : View(context) {
         invalidate()
     }
 
+    // Turns the selected signature by 90 degrees
+    fun rotateSelected() {
+        selected?.let { it.angle = (it.angle + 90f) % 360f }
+        invalidate()
+    }
+
     private fun fit() {
         val p = page ?: return
         if (width == 0 || height == 0) return
@@ -123,7 +134,7 @@ class DocEditorView(context: Context) : View(context) {
         fit()
     }
 
-    // Signature rectangle in page pixels
+    // Unrotated signature rectangle in page pixels
     private fun rectInPage(s: PlacedSignature, w: Float, h: Float): RectF {
         val wPx = s.widthFrac * w
         val hPx = wPx * s.bitmap.height / s.bitmap.width
@@ -132,23 +143,52 @@ class DocEditorView(context: Context) : View(context) {
         return RectF(cx - wPx / 2, cy - hPx / 2, cx + wPx / 2, cy + hPx / 2)
     }
 
+    // Does the point (in page pixels) fall inside the rotated signature?
+    private fun hit(s: PlacedSignature, px: Float, py: Float, w: Float, h: Float): Boolean {
+        val cx = s.cx * w
+        val cy = s.cy * h
+        val a = Math.toRadians(s.angle.toDouble())
+        val ca = Math.cos(a).toFloat()
+        val sa = Math.sin(a).toFloat()
+        val dx = px - cx
+        val dy = py - cy
+        // rotate the point back by the signature's angle
+        val lx = dx * ca + dy * sa + cx
+        val ly = -dx * sa + dy * ca + cy
+        return rectInPage(s, w, h).contains(lx, ly)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val p = page ?: return
         val w = p.width.toFloat()
         val h = p.height.toFloat()
-        canvas.drawBitmap(p, null,
-            RectF(offX, offY, offX + w * fitScale, offY + h * fitScale), bitmapPaint)
+
+        // Draw in page coordinates, then the transform maps them to the screen
+        canvas.save()
+        canvas.translate(offX, offY)
+        canvas.scale(fitScale, fitScale)
+        canvas.drawBitmap(p, 0f, 0f, bitmapPaint)
         for (s in currentSigs()) {
+            canvas.save()
+            canvas.rotate(s.angle, s.cx * w, s.cy * h)
             val r = rectInPage(s, w, h)
-            val vr = RectF(
-                offX + r.left * fitScale, offY + r.top * fitScale,
-                offX + r.right * fitScale, offY + r.bottom * fitScale
-            )
-            canvas.drawBitmap(s.bitmap, null, vr, bitmapPaint)
-            if (s === selected) canvas.drawRect(vr, selPaint)
+            canvas.drawBitmap(s.bitmap, null, r, bitmapPaint)
+            if (s === selected) {
+                selPaint.strokeWidth = 2f * density / fitScale
+                selPaint.pathEffect = DashPathEffect(
+                    floatArrayOf(10f * density / fitScale, 8f * density / fitScale), 0f
+                )
+                canvas.drawRect(r, selPaint)
+            }
+            canvas.restore()
         }
+        canvas.restore()
     }
+
+    // Angle of the line between two fingers
+    private fun pairAngle(e: MotionEvent): Double =
+        Math.atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(e)
@@ -159,18 +199,29 @@ class DocEditorView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 val px = (e.x - offX) / fitScale
                 val py = (e.y - offY) / fitScale
-                selected = currentSigs().asReversed().firstOrNull {
-                    rectInPage(it, w, h).contains(px, py)
-                }
+                selected = currentSigs().asReversed().firstOrNull { hit(it, px, py, w, h) }
                 dragging = selected != null
                 lastX = e.x
                 lastY = e.y
                 invalidate()
             }
-            MotionEvent.ACTION_POINTER_DOWN -> dragging = false   // two fingers: resize, not move
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                dragging = false
+                if (e.pointerCount == 2) lastPairAngle = pairAngle(e)
+            }
             MotionEvent.ACTION_MOVE -> {
                 val s = selected
-                if (dragging && s != null && e.pointerCount == 1 && !scaleDetector.isInProgress) {
+                if (s != null && e.pointerCount == 2) {
+                    // two fingers turn the signature
+                    val a = pairAngle(e)
+                    var d = a - lastPairAngle
+                    if (d > Math.PI) d -= 2 * Math.PI
+                    if (d < -Math.PI) d += 2 * Math.PI
+                    s.angle = ((s.angle + Math.toDegrees(d)) % 360.0).toFloat()
+                    lastPairAngle = a
+                    invalidate()
+                } else if (dragging && s != null && e.pointerCount == 1 && !scaleDetector.isInProgress) {
+                    // one finger moves it
                     s.cx += (e.x - lastX) / fitScale / w
                     s.cy += (e.y - lastY) / fitScale / h
                     invalidate()
@@ -192,7 +243,12 @@ class DocEditorView(context: Context) : View(context) {
         val w = out.width.toFloat()
         val h = out.height.toFloat()
         val c = Canvas(out)
-        sigs[index]?.forEach { s -> c.drawBitmap(s.bitmap, null, rectInPage(s, w, h), null) }
+        for (s in sigs[index].orEmpty()) {
+            c.save()
+            c.rotate(s.angle, s.cx * w, s.cy * h)
+            c.drawBitmap(s.bitmap, null, rectInPage(s, w, h), null)
+            c.restore()
+        }
         return out
     }
 }
