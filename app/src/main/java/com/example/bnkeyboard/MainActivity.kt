@@ -1,0 +1,53 @@
+package com.example.bnkeyboard
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+
+class MainActivity : Activity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        layout.addView(TextView(this).apply {
+            text = "বাংলা কিবোর্ড সেটআপ\n\n" +
+                "১. নিচের 'কিবোর্ড সেটিংস' বাটনে চাপুন\n" +
+                "২. 'বাংলা কিবোর্ড' চালু (ON) করুন\n" +
+                "৩. নিচের 'কিবোর্ড পরিবর্তন' বাটনে গিয়ে এটি বেছে নিন"
+            textSize = 17f
+        })
+
+        layout.addView(Button(this).apply {
+            text = "কিবোর্ড সেটিংস খুলুন"
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            }
+        })
+
+        layout.addView(Button(this).apply {
+            text = "কিবোর্ড পরিবর্তন করুন"
+            setOnClickListener {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showInputMethodPicker()
+            }
+        })
+
+        layout.addView(EditText(this).apply {
+            hint = "এখানে টাইপ করে পরীক্ষা করুন"
+        })
+
+        setContentView(layout)
+    }
+}
