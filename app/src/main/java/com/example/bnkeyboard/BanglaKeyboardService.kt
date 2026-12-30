@@ -1,12 +1,23 @@
 package com.example.bnkeyboard
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.inputmethodservice.InputMethodService
+import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
@@ -15,25 +26,41 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+private data class AiApp(val name: String, val pkg: String, val webUrl: String)
+
+private val AI_APPS = listOf(
+    AiApp("Claude", "com.anthropic.claude", "https://claude.ai"),
+    AiApp("Gemini", "com.google.android.apps.bard", "https://gemini.google.com"),
+    AiApp("ChatGPT", "com.openai.chatgpt", "https://chatgpt.com")
+)
 
 class BanglaKeyboardService : InputMethodService() {
 
-    private enum class Mode { BANGLA, ENGLISH, SYMBOLS, EMOJI }
+    private enum class Mode { BANGLA, ENGLISH, SYMBOLS, EMOJI, AI }
 
-    private var letterMode = Mode.BANGLA   // remembers Bangla or English while in symbols/emoji
+    private var letterMode = Mode.BANGLA   // remembers Bangla or English while in other modes
     private var mode = Mode.BANGLA
     private var shift = false
     private var symPage = 0                // 0 = page 1, 1 = page 2
 
     private lateinit var root: LinearLayout
+    private lateinit var body: LinearLayout
+    private var recognizer: SpeechRecognizer? = null
+    private val prefs by lazy { getSharedPreferences("bk_prefs", Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private var repeating: Runnable? = null
 
     override fun onCreateInputView(): View {
+        body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(COLOR_BG)
-            setPadding(dp(3), dp(6), dp(3), dp(6))
+            setPadding(dp(3), dp(4), dp(3), dp(6))
+            addView(buildToolbar(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)))
+            addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         render()
         return root
@@ -41,41 +68,68 @@ class BanglaKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        if (::root.isInitialized) render()
+        if (::body.isInitialized) render()
     }
 
+    override fun onDestroy() {
+        recognizer?.destroy()
+        super.onDestroy()
+    }
+
+    // ---------- Toolbar: voice, AI, paste ----------
+
+    private fun buildToolbar(): LinearLayout {
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = listOf(
+            "🎤 ভয়েস" to { startVoice() },
+            "✨ এআই" to { toggleAi() },
+            "📋 পেস্ট" to { pasteClipboard() }
+        )
+        chips.forEach { (label, action) ->
+            val b = styledButton(label, 14f, COLOR_SPECIAL, action)
+            bar.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                setMargins(dp(2), 0, dp(2), dp(2))
+            })
+        }
+        return bar
+    }
+
+    private fun toggleAi() {
+        mode = if (mode == Mode.AI) letterMode else Mode.AI
+        render()
+    }
+
+    // ---------- Rendering ----------
+
     private fun render() {
-        root.removeAllViews()
+        body.removeAllViews()
         when (mode) {
             Mode.EMOJI -> {
-                val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                Layouts.EMOJI.forEach { content.addView(buildRow(it)) }
-                val scroll = ScrollView(this).apply {
-                    addView(content, ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT))
-                }
-                root.addView(scroll, LinearLayout.LayoutParams(
+                body.addView(buildEmojiPanel(), LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(260)))
+            }
+            Mode.AI -> {
+                body.addView(buildAiPanel())
+                return
             }
             else -> {
                 val rows = when (mode) {
                     Mode.BANGLA -> Layouts.BANGLA
                     Mode.ENGLISH -> if (shift) Layouts.ENGLISH_SHIFT else Layouts.ENGLISH
                     Mode.SYMBOLS -> if (symPage == 0) Layouts.SYMBOLS else Layouts.SYMBOLS_2
-                    Mode.EMOJI -> emptyList()
+                    else -> emptyList()
                 }
-                rows.forEach { root.addView(buildRow(it)) }
+                rows.forEach { body.addView(buildRow(it)) }
             }
         }
-        root.addView(buildBottomRow())
+        body.addView(buildBottomRow())
     }
 
     private fun buildRow(keys: List<String>): LinearLayout {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         keys.forEach { token ->
-            val lp = LinearLayout.LayoutParams(0, dp(52), weightOf(token))
-            lp.setMargins(dp(2), dp(3), dp(2), dp(3))
+            val lp = LinearLayout.LayoutParams(0, dp(KEY_HEIGHT_DP), weightOf(token))
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             row.addView(makeKey(token, displayOf(token)), lp)
         }
         return row
@@ -98,12 +152,55 @@ class BanglaKeyboardService : InputMethodService() {
             KEY_ENTER to "⏎"
         )
         items.forEach { (token, label) ->
-            val lp = LinearLayout.LayoutParams(0, dp(52), weightOf(token))
-            lp.setMargins(dp(2), dp(3), dp(2), dp(3))
+            val lp = LinearLayout.LayoutParams(0, dp(KEY_HEIGHT_DP), weightOf(token))
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2))
             row.addView(makeKey(token, label), lp)
         }
         return row
     }
+
+    private fun buildEmojiPanel(): ScrollView {
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val recent = recentEmojis()
+        if (recent.isNotEmpty()) {
+            content.addView(TextView(this).apply {
+                text = "সাম্প্রতিক ও সুপারিশ"
+                setTextColor(COLOR_MUTED)
+                textSize = 12f
+                setPadding(dp(6), dp(4), 0, 0)
+            })
+            content.addView(buildRow(recent.take(10)))
+        }
+        Layouts.EMOJI.forEach { content.addView(buildRow(it)) }
+        return ScrollView(this).apply {
+            addView(content, ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun buildAiPanel(): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        panel.addView(TextView(this).apply {
+            text = "এআই অ্যাপ খুলুন, লেখা তৈরি করে কপি করুন, তারপর এখানে ফিরে 📋 পেস্ট চাপুন।"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+        })
+        AI_APPS.forEach { app ->
+            panel.addView(fullWidthButton("✨ ${app.name} খুলুন") { openApp(app) })
+        }
+        panel.addView(fullWidthButton("📋 ক্লিপবোর্ড থেকে পেস্ট") { pasteClipboard() })
+        panel.addView(fullWidthButton("⌨ কিবোর্ডে ফিরুন") {
+            mode = letterMode
+            render()
+        })
+        return panel
+    }
+
+    // ---------- Keys ----------
 
     private fun makeKey(token: String, label: String): Button {
         val special = token in SPECIAL_TOKENS
@@ -112,22 +209,9 @@ class BanglaKeyboardService : InputMethodService() {
             in SPECIAL_TOKENS -> COLOR_SPECIAL
             else -> COLOR_KEY
         }
-        return Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = if (special) 16f else 22f
-            setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, 0)
-            minWidth = 0
-            minimumWidth = 0
-            minHeight = 0
-            minimumHeight = 0
-            stateListAnimator = null
-            background = RippleDrawable(
-                ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
-                roundRect(bg),
-                null
-            )
+        return styledButton(label, if (special) 16f else 22f, bg) {
+            if (token != KEY_DEL) onKey(token)
+        }.apply {
             if (token == KEY_DEL) {
                 // Delete repeats while held
                 setOnTouchListener { _, e ->
@@ -140,11 +224,36 @@ class BanglaKeyboardService : InputMethodService() {
                     }
                     false
                 }
-            } else {
-                setOnClickListener { onKey(token) }
             }
         }
     }
+
+    private fun styledButton(label: String, textSp: Float, color: Int, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = textSp
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 0)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            stateListAnimator = null
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.argb(90, 255, 255, 255)),
+                roundRect(color),
+                null
+            )
+            setOnClickListener { onClick() }
+        }
+
+    private fun fullWidthButton(label: String, onClick: () -> Unit): Button =
+        styledButton(label, 16f, COLOR_KEY, onClick).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) }
+        }
 
     private fun startRepeat() {
         stopRepeat()
@@ -165,7 +274,7 @@ class BanglaKeyboardService : InputMethodService() {
 
     private fun onKey(token: String) {
         val ic = currentInputConnection ?: return
-        root.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        body.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
 
         when (token) {
             KEY_DEL -> ic.deleteSurroundingText(1, 0)
@@ -198,6 +307,7 @@ class BanglaKeyboardService : InputMethodService() {
             }
             else -> {
                 ic.commitText(token, 1)
+                if (mode == Mode.EMOJI) pushRecent(token)
                 if (shift) {          // one-shot shift
                     shift = false
                     render()
@@ -220,6 +330,93 @@ class BanglaKeyboardService : InputMethodService() {
         }
     }
 
+    // ---------- Recent emoji (auto recommendation) ----------
+
+    private fun recentEmojis(): List<String> =
+        prefs.getString(PREF_RECENT, "").orEmpty().split("|").filter { it.isNotEmpty() }
+
+    private fun pushRecent(emoji: String) {
+        if (emoji.length > 16) return   // only emoji-sized tokens
+        val list = (listOf(emoji) + recentEmojis().filter { it != emoji }).take(10)
+        prefs.edit().putString(PREF_RECENT, list.joinToString("|")).apply()
+    }
+
+    // ---------- Clipboard & AI apps ----------
+
+    private fun pasteClipboard() {
+        try {
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val text = cm.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
+            if (text.isNullOrEmpty()) toast("ক্লিপবোর্ডে কিছু নেই") else currentInputConnection?.commitText(text, 1)
+        } catch (e: SecurityException) {
+            toast("ক্লিপবোর্ড এই মুহূর্তে পড়া যাচ্ছে না, আবার চেষ্টা করুন")
+        }
+    }
+
+    private fun openApp(app: AiApp) {
+        val intent = packageManager.getLaunchIntentForPackage(app.pkg)
+            ?: Intent(Intent.ACTION_VIEW, Uri.parse(app.webUrl))
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            toast("${app.name} খোলা যায়নি")
+        }
+    }
+
+    // ---------- Voice typing ----------
+
+    private fun startVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            toast("মাইক্রোফোন অনুমতি নেই। অ্যাপ খুলে অনুমতি দিন")
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            toast("ভয়েস সার্ভিস এই ফোনে পাওয়া যাচ্ছে না")
+            return
+        }
+
+        recognizer?.destroy()
+        val sr = SpeechRecognizer.createSpeechRecognizer(this)
+        recognizer = sr
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { toast("শুনছি…") }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+
+            override fun onError(error: Int) {
+                toast("ভয়েস টাইপিং ব্যর্থ হয়েছে (কোড $error)")
+                sr.destroy()
+            }
+
+            override fun onResults(results: Bundle?) {
+                val text = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                if (!text.isNullOrBlank()) currentInputConnection?.commitText("$text ", 1)
+                sr.destroy()
+            }
+        })
+
+        // Bangla when typing in Bangla, English otherwise
+        val lang = if (letterMode == Mode.BANGLA) "bn-BD" else "en-US"
+        sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        })
+    }
+
+    // ---------- Helpers ----------
+
     private fun displayOf(token: String): String = when (token) {
         KEY_SHIFT -> "⇧"
         KEY_DEL -> "⌫"
@@ -239,16 +436,22 @@ class BanglaKeyboardService : InputMethodService() {
         setColor(color)
     }
 
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val KEY_HEIGHT_DP = 44
+        private const val PREF_RECENT = "recent"
+
         private val SPECIAL_TOKENS = setOf(
             KEY_DEL, KEY_SHIFT, KEY_SPACE, KEY_ENTER, KEY_LANG, KEY_SYM, KEY_EMOJI, KEY_PAGE
         )
 
-        private const val COLOR_BG = 0xFF1C1C22.toInt()
-        private const val COLOR_KEY = 0xFF2E2E38.toInt()
-        private const val COLOR_SPECIAL = 0xFF3D3D4B.toInt()
-        private const val COLOR_ACCENT = 0xFF4F8CFF.toInt()
+        private val COLOR_BG: Int = Color.rgb(28, 28, 34)
+        private val COLOR_KEY: Int = Color.rgb(46, 46, 56)
+        private val COLOR_SPECIAL: Int = Color.rgb(61, 61, 75)
+        private val COLOR_ACCENT: Int = Color.rgb(79, 140, 255)
+        private val COLOR_MUTED: Int = Color.rgb(154, 154, 168)
     }
 }
