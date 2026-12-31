@@ -32,7 +32,7 @@ import java.util.concurrent.TimeUnit
 class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
     companion object {
-        private const val REPO = "sbd-r/BanglaKeyboard"
+        private const val REPO = "sbd-r/SignDoc"
         private const val CHANNEL = "updates"
         private const val PREFS = "updates"
         private const val PERIODIC = "update-check"
