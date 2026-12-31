@@ -169,7 +169,7 @@ class FloatingSignService : Service() {
         try {
             startActivity(intent)
         } catch (e: Exception) {
-            toast("সইপত্র অ্যাপ খোলা যায়নি")
+            toast("SignDoc অ্যাপ খোলা যায়নি")
         }
     }
 

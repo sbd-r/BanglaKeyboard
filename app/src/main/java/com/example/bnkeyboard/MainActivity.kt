@@ -18,7 +18,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 
-// Home screen of সইপত্র
+// Home screen of SignDoc
 class MainActivity : Activity() {
 
     private val scanRequest = 4001
@@ -31,7 +31,7 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(32), dp(20), dp(24))
         }
 
-        root.addView(label("সইপত্র", 34f, Theme.TEXT, bold = true))
+        root.addView(label("SignDoc", 34f, Theme.TEXT, bold = true))
         root.addView(label("ছবি ও PDF-এ সই বসান, সেভ করুন বা শেয়ার করুন", 15f, Theme.MUTED).apply {
             setPadding(0, dp(4), 0, 0)
         })
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         how.addView(label("কীভাবে ব্যবহার করবেন", 17f, Theme.TEXT, bold = true))
         listOf(
             "১. গ্যালারি বা ফাইল ম্যানেজারে ছবি বা PDF-এর ওপর চাপুন",
-            "২. 'সইপত্র' দিয়ে খুলুন বাছুন",
+            "২. 'SignDoc' দিয়ে খুলুন বাছুন",
             "৩. সই আঁকুন এবং জায়গামতো বসান",
             "৪. PNG, JPG বা PDF হিসেবে সেভ করুন, অথবা শেয়ার করুন"
         ).forEach { step ->

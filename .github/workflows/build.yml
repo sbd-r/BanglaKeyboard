@@ -51,7 +51,7 @@ jobs:
           APK="$RUNNER_TEMP/swakkhor-v${{ github.run_number }}.apk"
           cp app/build/outputs/apk/release/*.apk "$APK"
           gh release create "v${{ github.run_number }}" "$APK" \
-            --title "সইপত্র v${{ github.run_number }}" \
+            --title "SignDoc v${{ github.run_number }}" \
             --notes "Automatic build ${{ github.run_number }}"
 
       - uses: actions/upload-artifact@v4
