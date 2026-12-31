@@ -105,7 +105,7 @@ class MainActivity : Activity() {
         val scanner: GmsDocumentScanner = GmsDocumentScanning.getClient(options)
         scanner.getStartScanIntent(this)
             .addOnSuccessListener { sender ->
-                startIntentSenderForResult(sender.intentSender, scanRequest, null, 0, 0, 0)
+                startIntentSenderForResult(sender, scanRequest, null, 0, 0, 0)
             }
             .addOnFailureListener {
                 android.widget.Toast.makeText(this, "স্ক্যানার চালু করা যায়নি", android.widget.Toast.LENGTH_SHORT).show()
