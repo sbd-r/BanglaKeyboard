@@ -57,6 +57,9 @@ class DocEditorView(context: Context) : View(context) {
     // Crop mode
     var cropMode = false
         private set
+
+    // Read-only: signatures can't be picked or moved, only zoom and pan work
+    var readOnly = false
     private val cropTmp = RectF(0f, 0f, 1f, 1f)
     private var activeCorner = -1
 
@@ -411,7 +414,8 @@ class DocEditorView(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 val px = toPageX(e.x)
                 val py = toPageY(e.y)
-                selected = currentSigs().asReversed().firstOrNull { hit(it, px, py, w, h) }
+                selected = if (readOnly) null
+                    else currentSigs().asReversed().firstOrNull { hit(it, px, py, w, h) }
                 dragging = selected != null
                 // Pinch zooms the page when no signature is under the fingers
                 zoomGesture = selected == null

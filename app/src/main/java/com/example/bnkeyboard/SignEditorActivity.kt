@@ -22,8 +22,10 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.Gravity
+import android.text.InputType
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -47,7 +49,10 @@ class SignEditorActivity : Activity() {
     private lateinit var cropRow: LinearLayout
     private lateinit var fsButton: Button
     private lateinit var chrome: List<View>
+    private lateinit var toolsCard: View
+    private lateinit var viewBtn: Button
     private var fullscreen = false
+    private var viewMode = false
 
     private var pfd: ParcelFileDescriptor? = null
     private var pendingExt: String? = null
@@ -206,10 +211,46 @@ class SignEditorActivity : Activity() {
     // Full screen hides the header and the signing tools, and the document fills the screen
     private fun setFullscreen(on: Boolean) {
         fullscreen = on
-        chrome.forEach { it.visibility = if (on) View.GONE else View.VISIBLE }
         window.decorView.systemUiVisibility = if (on) IMMERSIVE_FLAGS else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
         fsButton.text = if (on) "⛶ বন্ধ" else "⛶ ফুল স্ক্রিন"
+        applyVisibility()
         updateChrome()
+    }
+
+    // View mode: read only. Hides the signing tools and stops signatures from being moved.
+    private fun setViewMode(on: Boolean) {
+        viewMode = on
+        doc.readOnly = on
+        viewBtn.text = if (on) "✍ সই করুন" else "👁 দেখা"
+        applyVisibility()
+        updateChrome()
+    }
+
+    private fun applyVisibility() {
+        chrome.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
+        val signing = !fullscreen && !viewMode
+        toolsCard.visibility = if (signing) View.VISIBLE else View.GONE
+        hintLabel.visibility = if (signing) View.VISIBLE else View.GONE
+    }
+
+    // Tap the page number to jump to a page
+    private fun askPageNumber() {
+        if (doc.pageCount < 2) return
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "১ থেকে ${bn(doc.pageCount)}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("কোন পৃষ্ঠায় যাবেন?")
+            .setView(input)
+            .setPositiveButton("যাই") { _, _ ->
+                input.text.toString().toIntOrNull()?.let {
+                    doc.goToPage(it - 1)
+                    updatePager()
+                }
+            }
+            .setNegativeButton("বাতিল", null)
+            .show()
     }
 
     // ---------- Save as PDF / JPG / PNG ----------
@@ -358,11 +399,12 @@ class SignEditorActivity : Activity() {
         doc = DocEditorView(this)
         doc.onChanged = { updateChrome() }
         pad = SignaturePadView(this)
-        pageLabel = label("", 13f, Theme.MUTED)
+        pageLabel = label("", 13f, Theme.MUTED).apply { setOnClickListener { askPageNumber() } }
         hintLabel = label("ফাইল খুলে সই বসান। PDF হলে ◀ ▶ দিয়ে পৃষ্ঠা বদলান", 12f, Theme.MUTED)
         zoomLabel = label("১০০%", 13f, Theme.MUTED).apply { gravity = Gravity.CENTER }
 
         fsButton = pill("⛶ ফুল স্ক্রিন", Theme.SURFACE_HI, sp = 13f) { setFullscreen(!fullscreen) }
+        viewBtn = pill("👁 দেখা", Theme.SURFACE_HI, sp = 13f) { setViewMode(!viewMode) }
 
         // Zoom and crop controls
         zoomRow = row().apply {
@@ -370,7 +412,8 @@ class SignEditorActivity : Activity() {
             addView(pill("➖", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(0.8f) }, cellLp(1f))
             addView(zoomLabel, cellLp(1.2f))
             addView(pill("➕", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(1.25f) }, cellLp(1f))
-            addView(pill("✂ ক্রপ", Theme.SURFACE_HI, sp = 13f) { doc.startCrop() }, cellLp(1.2f))
+            addView(pill("✂ ক্রপ", Theme.SURFACE_HI, sp = 13f) { doc.startCrop() }, cellLp(1.1f))
+            addView(viewBtn, cellLp(1.2f))
             addView(fsButton, cellLp(1.6f))
         }
 
@@ -423,7 +466,8 @@ class SignEditorActivity : Activity() {
         tools.addView(actions, blockLp(dp(50)).apply { topMargin = dp(8) })
 
         val title = label("নথিতে সই", 22f, Theme.TEXT, bold = true)
-        chrome = listOf(title, top, hintLabel, tools)
+        chrome = listOf(title, top)
+        toolsCard = tools
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
