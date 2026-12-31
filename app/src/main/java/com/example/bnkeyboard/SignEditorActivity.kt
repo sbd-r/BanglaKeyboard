@@ -23,14 +23,15 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.OutputStream
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // The main editor. Opens images and PDFs (from a file manager, gallery or share sheet),
 // lets you place signatures, then saves as PDF / JPG / PNG or shares.
@@ -41,6 +42,12 @@ class SignEditorActivity : Activity() {
     private lateinit var pagerBox: LinearLayout
     private lateinit var pageLabel: TextView
     private lateinit var hintLabel: TextView
+    private lateinit var zoomLabel: TextView
+    private lateinit var zoomRow: LinearLayout
+    private lateinit var cropRow: LinearLayout
+    private lateinit var fsButton: Button
+    private lateinit var chrome: List<View>
+    private var fullscreen = false
 
     private var pfd: ParcelFileDescriptor? = null
     private var pendingExt: String? = null
@@ -56,6 +63,12 @@ class SignEditorActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent != null) handleIncoming(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The system can bring the bars back after a dialog or the share sheet, so reapply
+        if (hasFocus && fullscreen) window.decorView.systemUiVisibility = IMMERSIVE_FLAGS
     }
 
     override fun onDestroy() {
@@ -177,8 +190,26 @@ class SignEditorActivity : Activity() {
     }
 
     private fun updatePager() {
-        pagerBox.visibility = if (doc.pageCount > 1) View.VISIBLE else View.GONE
+        pagerBox.visibility = if (doc.pageCount > 1 && !doc.cropMode) View.VISIBLE else View.GONE
         pageLabel.text = "${bn(doc.currentPage + 1)} / ${bn(doc.pageCount)}"
+    }
+
+    // Refreshes the zoom label and switches between the zoom row and the crop row
+    private fun updateChrome() {
+        zoomLabel.text = "${bn((doc.zoom * 100).roundToInt())}%"
+        val cropping = doc.cropMode
+        zoomRow.visibility = if (cropping) View.GONE else View.VISIBLE
+        cropRow.visibility = if (cropping) View.VISIBLE else View.GONE
+        updatePager()
+    }
+
+    // Full screen hides the header and the signing tools, and the document fills the screen
+    private fun setFullscreen(on: Boolean) {
+        fullscreen = on
+        chrome.forEach { it.visibility = if (on) View.GONE else View.VISIBLE }
+        window.decorView.systemUiVisibility = if (on) IMMERSIVE_FLAGS else View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        fsButton.text = if (on) "⛶ বন্ধ" else "⛶ ফুল স্ক্রিন"
+        updateChrome()
     }
 
     // ---------- Save as PDF / JPG / PNG ----------
@@ -325,9 +356,31 @@ class SignEditorActivity : Activity() {
 
     private fun buildUi(): View {
         doc = DocEditorView(this)
+        doc.onChanged = { updateChrome() }
         pad = SignaturePadView(this)
         pageLabel = label("", 13f, Theme.MUTED)
         hintLabel = label("ফাইল খুলে সই বসান। PDF হলে ◀ ▶ দিয়ে পৃষ্ঠা বদলান", 12f, Theme.MUTED)
+        zoomLabel = label("১০০%", 13f, Theme.MUTED).apply { gravity = Gravity.CENTER }
+
+        fsButton = pill("⛶ ফুল স্ক্রিন", Theme.SURFACE_HI, sp = 13f) { setFullscreen(!fullscreen) }
+
+        // Zoom and crop controls
+        zoomRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("➖", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(0.8f) }, cellLp(1f))
+            addView(zoomLabel, cellLp(1.2f))
+            addView(pill("➕", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(1.25f) }, cellLp(1f))
+            addView(pill("✂ ক্রপ", Theme.SURFACE_HI, sp = 13f) { doc.startCrop() }, cellLp(1.2f))
+            addView(fsButton, cellLp(1.6f))
+        }
+
+        cropRow = row().apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("✖ বাতিল", Theme.SURFACE_HI, sp = 13f) { doc.cancelCrop() }, cellLp(1f))
+            addView(pill("↺ রিসেট", Theme.SURFACE_HI, sp = 13f) { doc.resetCrop() }, cellLp(1f))
+            addView(pill("✔ ঠিক আছে", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1.3f))
+        }
 
         pagerBox = row().apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -370,6 +423,7 @@ class SignEditorActivity : Activity() {
         tools.addView(actions, blockLp(dp(50)).apply { topMargin = dp(8) })
 
         val title = label("নথিতে সই", 22f, Theme.TEXT, bold = true)
+        chrome = listOf(title, top, hintLabel, tools)
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -378,10 +432,13 @@ class SignEditorActivity : Activity() {
             addView(title)
             addView(top, blockLp(dp(50)).apply { topMargin = dp(10) })
             addView(pagerBox, blockLp(dp(42)))
+            addView(zoomRow, blockLp(dp(46)))
+            addView(cropRow, blockLp(dp(46)))
             addView(doc, blockLp(0, 1f).apply { topMargin = dp(6) })
             addView(hintLabel.apply { setPadding(dp(4), dp(8), dp(4), dp(8)) })
             addView(tools)
         }
+        updateChrome()
         return content
     }
 
@@ -390,5 +447,13 @@ class SignEditorActivity : Activity() {
     companion object {
         // Set by the floating button: open straight into the photo/PDF picker
         const val EXTRA_PICK = "pick_file"
+
+        private const val IMMERSIVE_FLAGS =
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
     }
 }
