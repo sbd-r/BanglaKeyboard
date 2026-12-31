@@ -11,8 +11,9 @@ android {
         applicationId = "com.example.bnkeyboard"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes the build number, so each release is newer than the last
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 1
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.0"
     }
 
     // Release signing reads from environment variables (set from GitHub Secrets in CI).
@@ -52,4 +53,5 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 }

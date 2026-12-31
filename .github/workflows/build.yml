@@ -1,5 +1,8 @@
 name: Build APK
 
+permissions:
+  contents: write
+
 on:
   push:
   workflow_dispatch:
@@ -35,7 +38,18 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon
+        run: gradle :app:assembleRelease --no-daemon -PappVersionCode=${{ github.run_number }} -PappVersionName=1.${{ github.run_number }}
+
+      - name: Publish release for in-app update check
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="$RUNNER_TEMP/swakkhor-v${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/*.apk "$APK"
+          gh release create "v${{ github.run_number }}" "$APK" \
+            --title "স্বাক্ষর v${{ github.run_number }}" \
+            --notes "Automatic build ${{ github.run_number }}"
 
       - uses: actions/upload-artifact@v4
         with:

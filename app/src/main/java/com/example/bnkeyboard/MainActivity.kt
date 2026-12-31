@@ -63,10 +63,29 @@ class MainActivity : Activity() {
         }
         root.addView(how, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
 
+        // Update check: background every 12 hours, plus a button to check now
+        root.addView(
+            pill("🔄  আপডেট চেক করুন", Theme.SURFACE_HI, sp = 15f) {
+                UpdateWorker.checkNow(this)
+                android.widget.Toast.makeText(this, "আপডেট দেখা হচ্ছে…", android.widget.Toast.LENGTH_SHORT).show()
+            },
+            blockLp(dp(50)).apply { topMargin = dp(16) }
+        )
+        UpdateWorker.schedule(this)
+        requestNotificationPermissionIfNeeded()
+
         setContentView(ScrollView(this).apply {
             setBackgroundColor(Theme.BG)
             addView(root)
         })
+    }
+
+    // Lets update notifications show on Android 13 and newer
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
+        }
     }
 
     // The floating button needs "display over other apps" permission
