@@ -116,7 +116,7 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
         )
         val notification: Notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle("স্বাক্ষরের নতুন সংস্করণ আছে")
+            .setContentTitle("সইপত্রের নতুন সংস্করণ আছে")
             .setContentText("${latest.label} ডাউনলোড করতে চাপুন")
             .setContentIntent(open)
             .setAutoCancel(true)
