@@ -11,9 +11,17 @@ import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import androidx.core.content.FileProvider
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
+import java.io.File
 
 // Home screen of স্বাক্ষর
 class MainActivity : Activity() {
+
+    private val scanRequest = 4001
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +41,12 @@ class MainActivity : Activity() {
                 startActivity(Intent(this, SignEditorActivity::class.java))
             },
             blockLp(dp(56)).apply { topMargin = dp(24) }
+        )
+
+        // Camera document scanner: edges are found automatically, pages can be added in one go
+        root.addView(
+            pill("📷  ডকুমেন্ট স্ক্যান করুন", Theme.SURFACE_HI, sp = 17f) { startScan() },
+            blockLp(dp(56)).apply { topMargin = dp(10) }
         )
 
         // Floating signature button over other apps
@@ -78,6 +92,44 @@ class MainActivity : Activity() {
             setBackgroundColor(Theme.BG)
             addView(root)
         })
+    }
+
+    // Opens the Google ML Kit scanner; its result comes back in onActivityResult
+    private fun startScan() {
+        val options = GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(30)
+            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
+            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+            .build()
+        val scanner: GmsDocumentScanner = GmsDocumentScanning.getClient(options)
+        scanner.getStartScanIntent(this)
+            .addOnSuccessListener { sender ->
+                startIntentSenderForResult(sender.intentSender, scanRequest, null, 0, 0, 0)
+            }
+            .addOnFailureListener {
+                android.widget.Toast.makeText(this, "স্ক্যানার চালু করা যায়নি", android.widget.Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != scanRequest || resultCode != RESULT_OK || data == null) return
+        val pdfUri = GmsDocumentScanningResult.fromActivityResultIntent(data)?.pdf?.uri ?: return
+        try {
+            // Copy the scanned PDF into our cache so the editor can open it through FileProvider
+            val out = File(cacheDir, "scan/scan_${System.currentTimeMillis()}.pdf")
+            out.parentFile?.mkdirs()
+            contentResolver.openInputStream(pdfUri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
+            startActivity(Intent(this, SignEditorActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this, "স্ক্যান করা নথি খোলা যায়নি", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     // Lets update notifications show on Android 13 and newer
