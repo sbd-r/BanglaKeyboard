@@ -13,13 +13,18 @@ import android.widget.TextView
 
 // One place for the app's colours and shared UI pieces (dark, rounded, modern)
 object Theme {
-    val BG: Int = Color.rgb(15, 17, 23)
-    val SURFACE: Int = Color.rgb(27, 30, 39)
-    val SURFACE_HI: Int = Color.rgb(40, 44, 58)
-    val ACCENT: Int = Color.rgb(79, 140, 255)
+    val BG: Int = Color.rgb(10, 16, 24)          // deep navy/charcoal
+    val SURFACE: Int = Color.rgb(18, 27, 39)     // cards
+    val SURFACE_HI: Int = Color.rgb(28, 40, 56)  // pills, inputs, raised parts
+    val BORDER: Int = Color.rgb(35, 48, 68)      // subtle borders
+    val ACCENT: Int = Color.rgb(79, 140, 255)    // editor buttons
+    val GOLD: Int = Color.rgb(212, 175, 55)      // primary gold
+    val GOLD_LIGHT: Int = Color.rgb(229, 193, 88)
+    val TEAL: Int = Color.rgb(46, 196, 201)      // scan icon
+    val AMBER: Int = Color.rgb(245, 166, 35)     // import icon
+    val BLUE: Int = Color.rgb(76, 141, 255)      // "Scanned" badge
     val TEXT: Int = Color.rgb(245, 246, 250)
     val MUTED: Int = Color.rgb(150, 156, 172)
-    val GOLD: Int = Color.rgb(242, 190, 80)
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
