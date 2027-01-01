@@ -19,6 +19,9 @@
     <!-- Checks for new app versions -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Lets the app open the downloaded update for install (the user still confirms) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Floating signature button over other apps -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

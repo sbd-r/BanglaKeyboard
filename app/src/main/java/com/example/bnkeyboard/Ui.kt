@@ -13,18 +13,38 @@ import android.widget.TextView
 
 // One place for the app's colours and shared UI pieces (dark, rounded, modern)
 object Theme {
-    val BG: Int = Color.rgb(10, 16, 24)          // deep navy/charcoal
-    val SURFACE: Int = Color.rgb(18, 27, 39)     // cards
-    val SURFACE_HI: Int = Color.rgb(28, 40, 56)  // pills, inputs, raised parts
-    val BORDER: Int = Color.rgb(35, 48, 68)      // subtle borders
-    val ACCENT: Int = Color.rgb(79, 140, 255)    // editor buttons
-    val GOLD: Int = Color.rgb(212, 175, 55)      // primary gold
-    val GOLD_LIGHT: Int = Color.rgb(229, 193, 88)
-    val TEAL: Int = Color.rgb(46, 196, 201)      // scan icon
-    val AMBER: Int = Color.rgb(245, 166, 35)     // import icon
-    val BLUE: Int = Color.rgb(76, 141, 255)      // "Scanned" badge
-    val TEXT: Int = Color.rgb(245, 246, 250)
-    val MUTED: Int = Color.rgb(150, 156, 172)
+    // Dark is the default. The choice is saved and applied when each screen is created.
+    var light: Boolean = false
+        private set
+
+    // The camera screen sets this so it always stays dark, without changing the saved choice
+    var forceDark: Boolean = false
+
+    private const val PREFS = "ui"
+
+    fun load(c: Context) {
+        light = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("light", false)
+    }
+
+    fun setLight(c: Context, on: Boolean) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("light", on).apply()
+        light = on
+    }
+
+    private fun pick(dark: Int, lightValue: Int): Int = if (light && !forceDark) lightValue else dark
+
+    val BG: Int get() = pick(Color.rgb(10, 16, 24), Color.rgb(244, 246, 251))           // navy/charcoal, or paper white
+    val SURFACE: Int get() = pick(Color.rgb(18, 27, 39), Color.WHITE)                    // cards
+    val SURFACE_HI: Int get() = pick(Color.rgb(28, 40, 56), Color.rgb(232, 236, 243))    // pills, inputs
+    val BORDER: Int get() = pick(Color.rgb(35, 48, 68), Color.rgb(212, 219, 230))        // subtle borders
+    val ACCENT: Int get() = pick(Color.rgb(79, 140, 255), Color.rgb(45, 110, 235))       // editor buttons
+    val GOLD: Int get() = pick(Color.rgb(212, 175, 55), Color.rgb(176, 134, 20))         // gold, deeper on white
+    val GOLD_LIGHT: Int get() = pick(Color.rgb(229, 193, 88), Color.rgb(196, 155, 40))
+    val TEAL: Int get() = pick(Color.rgb(46, 196, 201), Color.rgb(0, 150, 158))
+    val AMBER: Int get() = pick(Color.rgb(245, 166, 35), Color.rgb(214, 128, 0))
+    val BLUE: Int get() = pick(Color.rgb(76, 141, 255), Color.rgb(30, 100, 230))
+    val TEXT: Int get() = pick(Color.rgb(245, 246, 250), Color.rgb(10, 16, 24))
+    val MUTED: Int get() = pick(Color.rgb(150, 156, 172), Color.rgb(96, 104, 120))
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -38,7 +58,7 @@ fun Context.roundBg(color: Int, radiusDp: Int = 14): GradientDrawable = Gradient
 fun Context.pill(
     text: String,
     bg: Int,
-    fg: Int = Color.WHITE,
+    fg: Int = Theme.TEXT,
     sp: Float = 15f,
     onClick: () -> Unit
 ): Button = Button(this).apply {

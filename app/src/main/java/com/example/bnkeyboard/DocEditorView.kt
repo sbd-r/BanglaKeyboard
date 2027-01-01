@@ -36,6 +36,7 @@ class DocEditorView(context: Context) : View(context) {
         const val DISPLAY_WIDTH = 1200
         const val MAX_ZOOM = 5f
         const val MIN_CROP = 0.1f // smallest crop side, as a fraction of the page
+        const val MAX_HISTORY = 60 // undo steps kept
     }
 
     private val density = context.resources.displayMetrics.density
@@ -46,6 +47,13 @@ class DocEditorView(context: Context) : View(context) {
 
     // Crop per page, normalized 0..1 of the page
     private val crops = HashMap<Int, RectF>()
+
+    // Undo and redo: full copies of all signatures before each change
+    private val undoStack = ArrayDeque<Map<Int, List<PlacedSignature>>>()
+    private val redoStack = ArrayDeque<Map<Int, List<PlacedSignature>>>()
+    private var gestureBefore: Map<Int, List<PlacedSignature>>? = null
+    val canUndo: Boolean get() = undoStack.isNotEmpty()
+    val canRedo: Boolean get() = redoStack.isNotEmpty()
 
     var selected: PlacedSignature? = null
         private set
@@ -165,6 +173,9 @@ class DocEditorView(context: Context) : View(context) {
         source = src
         sigs.clear()
         crops.clear()
+        undoStack.clear()
+        redoStack.clear()
+        gestureBefore = null
         selected = null
         cropMode = false
         pageIndex = 0
@@ -197,6 +208,7 @@ class DocEditorView(context: Context) : View(context) {
 
     fun addSignature(bmp: Bitmap) {
         if (page == null || cropMode) return
+        recordBefore()
         // Lands inside the "Place Signature Here" box when it is showing, otherwise in the middle
         val hint = placeHint
         val s = if (hint != null && !readOnly && currentSigs().isEmpty()) {
@@ -207,18 +219,87 @@ class DocEditorView(context: Context) : View(context) {
         currentSigs().add(s)
         selected = s
         invalidate()
+        onChanged?.invoke()
     }
 
+    // Removes the selected signature or highlight (undoable)
     fun deleteSelected() {
-        selected?.let { currentSigs().remove(it) }
+        val s = selected ?: return
+        recordBefore()
+        currentSigs().remove(s)
         selected = null
         invalidate()
+        onChanged?.invoke()
     }
 
-    // Turns the selected signature by 90 degrees
+    // Turns the selected signature by 90 degrees (undoable)
     fun rotateSelected() {
-        selected?.let { it.angle = (it.angle + 90f) % 360f }
+        val s = selected ?: return
+        recordBefore()
+        s.angle = (s.angle + 90f) % 360f
         invalidate()
+        onChanged?.invoke()
+    }
+
+    // ---------- Undo / redo ----------
+
+    // Copies every page's items, so later edits don't change the saved state
+    private fun copyAll(): Map<Int, List<PlacedSignature>> {
+        val out = HashMap<Int, List<PlacedSignature>>()
+        for ((k, list) in sigs) {
+            out[k] = list.map { PlacedSignature(it.bitmap, it.cx, it.cy, it.widthFrac, it.angle) }
+        }
+        return out
+    }
+
+    // True when both states hold the same items in the same places (empty pages count as none)
+    private fun sameAs(a: Map<Int, List<PlacedSignature>>, b: Map<Int, List<PlacedSignature>>): Boolean {
+        for (p in (a.keys + b.keys).toSet()) {
+            val x = a[p].orEmpty()
+            val y = b[p].orEmpty()
+            if (x.size != y.size) return false
+            for (i in x.indices) {
+                val s = x[i]
+                val t = y[i]
+                if (s.bitmap !== t.bitmap || s.cx != t.cx || s.cy != t.cy ||
+                    s.widthFrac != t.widthFrac || s.angle != t.angle) return false
+            }
+        }
+        return true
+    }
+
+    // Called before a change: saves the current state and clears redo
+    private fun recordBefore() = pushHistory(copyAll())
+
+    private fun pushHistory(before: Map<Int, List<PlacedSignature>>) {
+        undoStack.addLast(before)
+        if (undoStack.size > MAX_HISTORY) undoStack.removeFirst()
+        redoStack.clear()
+        onChanged?.invoke()
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val state = undoStack.removeLast()
+        redoStack.addLast(copyAll())
+        restore(state)
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val state = redoStack.removeLast()
+        undoStack.addLast(copyAll())
+        restore(state)
+    }
+
+    private fun restore(state: Map<Int, List<PlacedSignature>>) {
+        sigs.clear()
+        for ((k, list) in state) {
+            sigs[k] = list.map { PlacedSignature(it.bitmap, it.cx, it.cy, it.widthFrac, it.angle) }.toMutableList()
+        }
+        selected = null
+        invalidate()
+        onChanged?.invoke()
     }
 
     // ---------- Zoom ----------
@@ -485,6 +566,8 @@ class DocEditorView(context: Context) : View(context) {
                 val py = toPageY(e.y)
                 selected = if (readOnly) null
                     else currentSigs().asReversed().firstOrNull { hit(it, px, py, w, h) }
+                // A drag, pinch or turn on a signature is one undo step, saved when the finger lifts
+                gestureBefore = if (selected != null) copyAll() else null
                 tapX = e.x
                 tapY = e.y
                 tapMoved = false
@@ -531,6 +614,10 @@ class DocEditorView(context: Context) : View(context) {
                 lastY = e.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                gestureBefore?.let { before ->
+                    if (!sameAs(before, sigs)) pushHistory(before)
+                }
+                gestureBefore = null
                 // A plain tap on the placement box opens the signature studio
                 if (e.actionMasked == MotionEvent.ACTION_UP && tapOnHint && !tapMoved) {
                     onPlaceHintTapped?.invoke()

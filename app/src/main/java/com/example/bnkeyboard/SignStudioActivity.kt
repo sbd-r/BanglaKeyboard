@@ -61,6 +61,7 @@ class SignStudioActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.load(this)
         setContentView(buildUi())
         pad.inkColor = inkColors[inkIndex]
         renderSwatches()

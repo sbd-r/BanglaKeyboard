@@ -45,8 +45,11 @@ class MainActivity : Activity() {
         "recent" to "Recent"
     )
 
+    private var updateShowing = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.load(this)
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -89,6 +92,25 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         renderList()
+        checkPendingUpdate()
+    }
+
+    // Shows the update popup when a newer release was found in the background
+    private fun checkPendingUpdate() {
+        if (updateShowing) return
+        val pending = UpdateInstaller.pending(this) ?: return
+        updateShowing = true
+        AlertDialog.Builder(this)
+            .setTitle("নতুন আপডেট এসেছে")
+            .setMessage("${pending.label} এখন পাওয়া যাচ্ছে। এখনই আপডেট করবেন?")
+            .setPositiveButton("আপডেট করুন") { _, _ ->
+                UpdateInstaller.downloadAndInstall(this, pending)
+            }
+            .setNegativeButton("পরে") { _, _ ->
+                UpdateInstaller.dismiss(this, pending)
+            }
+            .setOnDismissListener { updateShowing = false }
+            .show()
     }
 
     // ---------- Dashboard pieces ----------
@@ -174,12 +196,16 @@ class MainActivity : Activity() {
         addView(navItem("🏠", "Home") { scroll.smoothScrollTo(0, 0) }, cellLp(1f))
         addView(navItem("🗂", "Documents") { scroll.smoothScrollTo(0, listBox.top) }, cellLp(1f))
         addView(scanButton { startScan() }, cellLp(1.2f))
-        addView(navItem("📷", "Scan") { startScan() }, cellLp(1f))
         addView(navItem("⚙", "Settings") { settingsDialog() }, cellLp(1f))
     }
 
     private fun settingsDialog() {
-        val options = arrayOf("ভাসমান সই বাটন চালু করুন", "ভাসমান সই বাটন বন্ধ করুন", "আপডেট চেক করুন")
+        val options = arrayOf(
+            "ভাসমান সই বাটন চালু করুন",
+            "ভাসমান সই বাটন বন্ধ করুন",
+            "আপডেট চেক করুন",
+            if (Theme.light) "কালো থিম ব্যবহার করুন" else "সাদা থিম ব্যবহার করুন"
+        )
         AlertDialog.Builder(this)
             .setTitle("Settings")
             .setItems(options) { _, which ->
@@ -189,6 +215,10 @@ class MainActivity : Activity() {
                     2 -> {
                         UpdateWorker.checkNow(this)
                         Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+                    }
+                    3 -> {
+                        Theme.setLight(this, !Theme.light)
+                        recreate()
                     }
                 }
             }

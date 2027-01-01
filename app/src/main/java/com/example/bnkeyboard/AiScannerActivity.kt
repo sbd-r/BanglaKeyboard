@@ -89,6 +89,8 @@ class AiScannerActivity : ComponentActivity() {
     private var locked = false
     private var detectedBox: FloatArray? = null      // smoothed, in display space (0..1)
     private var detectedRotation = 90
+    private var ratio = AspectRatio.RATIO_4_3
+    private var frameAspect = 3f / 4f   // upright live frame, width / height (portrait)
 
     // Review state: the upright frame, its crop corners (0..1) and the processed result
     private var raw: Bitmap? = null
@@ -107,6 +109,7 @@ class AiScannerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.forceDark = true   // the camera screen always stays dark
         buildUi()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = onBack()
@@ -132,6 +135,7 @@ class AiScannerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        Theme.forceDark = false
         captureExec.shutdown()
         analysisExec.shutdown()
     }
@@ -151,18 +155,28 @@ class AiScannerActivity : ComponentActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    // Tall phones get a 16:9 frame, others 4:3. The frame then fills the screen like the preview.
+    private fun pickRatio(): Int {
+        val dm = resources.displayMetrics
+        val long = max(dm.widthPixels, dm.heightPixels).toFloat()
+        val short = min(dm.widthPixels, dm.heightPixels).toFloat()
+        return if (long / short >= 1.5f) AspectRatio.RATIO_16_9 else AspectRatio.RATIO_4_3
+    }
+
     private fun bindCamera(p: ProcessCameraProvider) {
+        ratio = pickRatio()
+        frameAspect = if (ratio == AspectRatio.RATIO_16_9) 9f / 16f else 3f / 4f
         val preview = Preview.Builder()
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetAspectRatio(ratio)
             .build()
             .also { it.setSurfaceProvider(previewView.surfaceProvider) }
         val capture = ImageCapture.Builder()
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetAspectRatio(ratio)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
             .setFlashMode(ImageCapture.FLASH_MODE_OFF)   // the torch handles flash
             .build()
         val analysis = ImageAnalysis.Builder()
-            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetAspectRatio(ratio)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
             .also { it.setAnalyzer(analysisExec) { frame -> onFrame(frame) } }
@@ -175,9 +189,13 @@ class AiScannerActivity : ComponentActivity() {
     // Runs on the analysis thread: finds the page and passes the box to the UI thread
     private fun onFrame(frame: ImageProxy) {
         try {
+            val rot = frame.imageInfo.rotationDegrees
+            // Learn the real shape of the live frame (sensor size, rotated upright)
+            val upright = if (rot == 90 || rot == 270) frame.height.toFloat() / frame.width
+                          else frame.width.toFloat() / frame.height
+            mainHandler.post { frameAspect = upright }
             if (result != null || !autoMode || !cropOn) return
             val box = ScanEdgeDetector.detect(frame)
-            val rot = frame.imageInfo.rotationDegrees
             if (box == null) {
                 mainHandler.post { onNotDetected() }
             } else {
@@ -224,7 +242,7 @@ class AiScannerActivity : ComponentActivity() {
         val vw = previewView.width.toFloat()
         val vh = previewView.height.toFloat()
         if (vw == 0f || vh == 0f) return
-        val m = fillMap(vw, vh, detectedRotation)
+        val m = fillMap(vw, vh, frameAspect)
         overlay.setCorners(
             listOf(
                 viewPoint(m, box[0], box[1]),
@@ -238,8 +256,7 @@ class AiScannerActivity : ComponentActivity() {
     private fun viewPoint(m: ViewMap, u: Float, v: Float) = PointF(m.offX + u * m.imgW, m.offY + v * m.imgH)
 
     // Where the upright camera frame sits inside the view when PreviewView uses FILL_CENTER
-    private fun fillMap(vw: Float, vh: Float, rot: Int): ViewMap {
-        val aspect = if (rot == 90 || rot == 270) 3f / 4f else 4f / 3f   // upright width / height
+    private fun fillMap(vw: Float, vh: Float, aspect: Float): ViewMap {
         val imgH = max(vh, vw / aspect)
         val imgW = imgH * aspect
         return ViewMap((vw - imgW) / 2f, (vh - imgH) / 2f, imgW, imgH)
@@ -258,12 +275,13 @@ class AiScannerActivity : ComponentActivity() {
         val vh = previewView.height.toFloat()
         if (vw == 0f || vh == 0f) return
 
-        // Read the corners on the UI thread, before the work moves to the capture thread
+        // Read the corners and frame shape on the UI thread, before the work moves to the capture thread
         val viewCorners = if (cropOn) {
             overlay.corners()
         } else {
             listOf(PointF(0f, 0f), PointF(vw, 0f), PointF(vw, vh), PointF(0f, vh))
         }
+        val aspect = frameAspect
 
         busy = true
         setNextBusy(true)
@@ -283,7 +301,7 @@ class AiScannerActivity : ComponentActivity() {
                 }
                 val upright = rotateAndScale(frame, rot)
                 frame.recycle()
-                val m = fillMap(vw, vh, rot)
+                val m = fillMap(vw, vh, aspect)
                 val normalized = viewCorners.map {
                     PointF(
                         ((it.x - m.offX) / m.imgW).coerceIn(0f, 1f),

@@ -56,6 +56,8 @@ class SignEditorActivity : Activity() {
     private lateinit var chrome: List<View>
     private lateinit var fsButton: Button
     private lateinit var viewBtn: Button
+    private lateinit var undoBtn: Button
+    private lateinit var redoBtn: Button
 
     private var fullscreen = false
     private var viewMode = false
@@ -69,6 +71,7 @@ class SignEditorActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Theme.load(this)
         setContentView(buildUi())
         handleIncoming(intent)
     }
@@ -365,6 +368,10 @@ class SignEditorActivity : Activity() {
         exitPill.visibility = if (fullscreen) View.VISIBLE else View.GONE
         fsButton.text = if (fullscreen) "Exit Full Screen" else "⛶ Full Screen"
         viewBtn.text = if (viewMode) "👁 View" else "✍ Edit"
+        undoBtn.isEnabled = doc.canUndo
+        undoBtn.alpha = if (doc.canUndo) 1f else 0.35f
+        redoBtn.isEnabled = doc.canRedo
+        redoBtn.alpha = if (doc.canRedo) 1f else 0.35f
         updatePager()
     }
 
@@ -429,12 +436,20 @@ class SignEditorActivity : Activity() {
             addView(fsButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)))
         }
 
-        // Actions: open, rotate the selected signature, share, and View / Edit mode
+        undoBtn = pill("↶", Theme.SURFACE_HI, sp = 17f) { doc.undo() }
+        redoBtn = pill("↷", Theme.SURFACE_HI, sp = 17f) { doc.redo() }
+
+        // Actions: open, undo, redo, erase, rotate the selected item, share, and View / Edit mode
         actionRow = row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(pill("📂 Open", Theme.SURFACE_HI, sp = 13f) { pickFile() }, cellLp(1f))
-            addView(pill("↻ Rotate", Theme.SURFACE_HI, sp = 13f) { doc.rotateSelected() }, cellLp(1f))
-            addView(pill("📤 Share", Theme.ACCENT, sp = 13f) { shareCurrent() }, cellLp(1f))
+            addView(pill("📂", Theme.SURFACE_HI, sp = 14f) { pickFile() }, cellLp(1f))
+            addView(undoBtn, cellLp(1f))
+            addView(redoBtn, cellLp(1f))
+            addView(pill("🗑", Theme.SURFACE_HI, sp = 14f) {
+                if (doc.selected == null) toast("আগে একটি সই বা চিহ্ন বেছে নিন") else doc.deleteSelected()
+            }, cellLp(1f))
+            addView(pill("↻", Theme.SURFACE_HI, sp = 16f) { doc.rotateSelected() }, cellLp(1f))
+            addView(pill("📤", Theme.ACCENT, sp = 14f) { shareCurrent() }, cellLp(1f))
             addView(viewBtn, cellLp(1.3f))
         }
 

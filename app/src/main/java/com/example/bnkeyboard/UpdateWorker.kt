@@ -96,6 +96,8 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
     }
 
     private fun notifyUpdate(latest: Latest) {
+        // Always remember the newest version, so the app can show its update popup
+        UpdateInstaller.save(applicationContext, latest.code, latest.label, latest.url)
         val prefs = applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         // Notify once per new version, not on every check
         if (prefs.getLong("last_notified", 0L) >= latest.code) return
@@ -111,13 +113,13 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
         }
         val open = PendingIntent.getActivity(
             applicationContext, 0,
-            Intent(Intent.ACTION_VIEW, Uri.parse(latest.url)),
+            Intent(applicationContext, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification: Notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle("SignDoc-এর নতুন সংস্করণ আছে")
-            .setContentText("${latest.label} ডাউনলোড করতে চাপুন")
+            .setContentText("${latest.label} এসেছে, আপডেট করতে চাপুন")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
