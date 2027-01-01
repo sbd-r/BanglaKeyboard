@@ -11,9 +11,14 @@ import android.view.MotionEvent
 import android.view.View
 
 // A pad where you draw with a finger, like a pen. Colour and thickness apply to the next strokes.
+// Strokes are drawn as smooth curves through the touch points.
 class SignaturePadView(context: Context) : View(context) {
 
-    private class Stroke(val path: Path, val color: Int, val width: Float)
+    private class Stroke(val color: Int, val width: Float, val paint: Paint, startX: Float, startY: Float) {
+        val path = Path().apply { moveTo(startX, startY) }
+        var lastX = startX
+        var lastY = startY
+    }
 
     private val density = context.resources.displayMetrics.density
     private val strokes = mutableListOf<Stroke>()
@@ -21,6 +26,24 @@ class SignaturePadView(context: Context) : View(context) {
 
     var inkColor: Int = Color.BLACK
     var inkWidthDp: Float = 4f
+
+    // Studio only: a baseline with a "Sign here on the line" hint. Never part of the saved ink.
+    var showBaseline: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    private val baselinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(200, 205, 215)
+        style = Paint.Style.STROKE
+        strokeWidth = density
+    }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(150, 156, 172)
+        textSize = 14f * density
+        textAlign = Paint.Align.CENTER
+    }
 
     init {
         setBackgroundColor(Color.WHITE)
@@ -37,20 +60,45 @@ class SignaturePadView(context: Context) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                val s = Stroke(Path().apply { moveTo(e.x, e.y) }, inkColor, inkWidthDp * density)
+                val width = inkWidthDp * density
+                val s = Stroke(inkColor, width, paintFor(inkColor, width), e.x, e.y)
                 current = s
                 strokes.add(s)
             }
-            MotionEvent.ACTION_MOVE -> current?.path?.lineTo(e.x, e.y)
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> current = null
+            MotionEvent.ACTION_MOVE -> {
+                val s = current ?: return true
+                // Batched historical samples first, so fast strokes stay smooth
+                for (i in 0 until e.historySize) addPoint(s, e.getHistoricalX(i), e.getHistoricalY(i))
+                addPoint(s, e.x, e.y)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                current?.let { it.path.lineTo(it.lastX, it.lastY) }
+                current = null
+            }
         }
         invalidate()
         return true
     }
 
+    // Quadratic curve from the last point to the midpoint of the new one
+    private fun addPoint(s: Stroke, x: Float, y: Float) {
+        val mx = (s.lastX + x) / 2f
+        val my = (s.lastY + y) / 2f
+        s.path.quadTo(s.lastX, s.lastY, mx, my)
+        s.lastX = x
+        s.lastY = y
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        strokes.forEach { canvas.drawPath(it.path, paintFor(it.color, it.width)) }
+        if (showBaseline) {
+            val y = height * 0.72f
+            canvas.drawLine(width * 0.08f, y, width * 0.92f, y, baselinePaint)
+            if (strokes.isEmpty()) {
+                canvas.drawText("Sign here on the line", width / 2f, y - 10f * density, hintPaint)
+            }
+        }
+        strokes.forEach { canvas.drawPath(it.path, it.paint) }
     }
 
     fun clear() {
@@ -66,7 +114,7 @@ class SignaturePadView(context: Context) : View(context) {
         val bmp = Bitmap.createBitmap(width.coerceAtLeast(1), height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.drawColor(Color.WHITE)
-        strokes.forEach { c.drawPath(it.path, paintFor(it.color, it.width)) }
+        strokes.forEach { c.drawPath(it.path, it.paint) }
         return bmp
     }
 
@@ -85,7 +133,7 @@ class SignaturePadView(context: Context) : View(context) {
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         c.translate(-bounds.left, -bounds.top)
-        strokes.forEach { c.drawPath(it.path, paintFor(it.color, it.width)) }
+        strokes.forEach { c.drawPath(it.path, it.paint) }
         return bmp
     }
 }
