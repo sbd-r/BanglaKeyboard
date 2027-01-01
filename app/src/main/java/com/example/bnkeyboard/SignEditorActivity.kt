@@ -11,11 +11,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -27,13 +24,9 @@ import android.provider.MediaStore
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -42,42 +35,30 @@ import java.io.OutputStream
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// The main editor. Opens images and PDFs, lets you place signatures, zoom, crop and view,
-// then saves as PDF / JPG / PNG or shares.
+// The document editor. Opens images and PDFs, places signatures (from the studio),
+// zooms, crops, views, then saves as PDF / JPG / PNG or shares.
 class SignEditorActivity : Activity() {
 
     private lateinit var doc: DocEditorView
-    private lateinit var pad: SignaturePadView
     private lateinit var pagerBox: LinearLayout
     private lateinit var pageLabel: TextView
     private lateinit var zoomLabel: TextView
     private lateinit var zoomRow: LinearLayout
     private lateinit var cropRow: LinearLayout
     private lateinit var toolbar: LinearLayout
-    private lateinit var studioPanel: ScrollView
     private lateinit var chrome: List<View>
     private lateinit var fsButton: Button
     private lateinit var viewBtn: Button
-    private lateinit var applyBtn: Button
-    private lateinit var tabRow: LinearLayout
-    private lateinit var drawBody: LinearLayout
-    private lateinit var typeBody: LinearLayout
-    private lateinit var uploadBody: LinearLayout
-    private lateinit var savedRow: LinearLayout
-    private lateinit var typeInput: EditText
 
     private var fullscreen = false
     private var viewMode = false
     private var zoomVisible = false
-    private var studioOpen = false
-    private var tab = 0
-    private val tabNames = listOf("✏ আঁকা", "⌨ টাইপ", "🖼 আপলোড")
 
     private var pfd: ParcelFileDescriptor? = null
     private var pendingExt: String? = null
     private val pickRequest = 101
     private val storageRequest = 202
-    private val signPickRequest = 303
+    private val studioRequest = 303
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -130,27 +111,14 @@ class SignEditorActivity : Activity() {
         )
     }
 
-    private fun pickSignatureImage() {
-        startActivityForResult(
-            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                type = "image/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            },
-            signPickRequest
-        )
-    }
-
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
         when (requestCode) {
-            pickRequest -> openUri(uri, null)
-            signPickRequest -> {
-                val photo = loadBitmap(uri) ?: return
-                val sig = signatureFromPhoto(photo)
-                SignatureStore.save(this, sig)
-                refreshSaved()
+            pickRequest -> data?.data?.let { openUri(it, null) }
+            studioRequest -> {
+                val path = data?.getStringExtra(SignStudioActivity.EXTRA_SIG) ?: return
+                val sig = BitmapFactory.decodeFile(path) ?: return
                 doc.addSignature(sig)
             }
         }
@@ -193,68 +161,15 @@ class SignEditorActivity : Activity() {
         null
     }
 
-    // A photo of a signature on white paper: near-white pixels become transparent
-    private fun signatureFromPhoto(photo: Bitmap): Bitmap {
-        val out = photo.copy(Bitmap.Config.ARGB_8888, true)
-        val px = IntArray(out.width * out.height)
-        out.getPixels(px, 0, out.width, 0, 0, out.width, out.height)
-        for (i in px.indices) {
-            val c = px[i]
-            if (Color.red(c) > 200 && Color.green(c) > 200 && Color.blue(c) > 200) px[i] = Color.TRANSPARENT
-        }
-        out.setPixels(px, 0, out.width, 0, 0, out.width, out.height)
-        return out
-    }
-
     // ---------- Signing ----------
 
-    private fun placePad() {
+    private fun openStudio() {
         if (!doc.hasDocument()) {
             toast("আগে একটি ফাইল খুলুন")
             return
         }
-        val ink = pad.toInkBitmap()
-        if (ink == null) {
-            toast("আগে সই আঁকুন")
-            return
-        }
-        doc.addSignature(ink)
-        pad.clear()
-    }
-
-    private fun placeTyped() {
-        if (!doc.hasDocument()) {
-            toast("আগে একটি ফাইল খুলুন")
-            return
-        }
-        val text = typeInput.text.toString().trim()
-        if (text.isEmpty()) {
-            toast("আগে নাম লিখুন")
-            return
-        }
-        doc.addSignature(renderText(text))
-    }
-
-    // Typed signature: italic serif text on a transparent background
-    private fun renderText(text: String): Bitmap {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = 140f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
-        }
-        val fm = paint.fontMetrics
-        val w = (paint.measureText(text) + 40f).roundToInt().coerceAtLeast(40)
-        val h = (fm.bottom - fm.top + 30f).roundToInt()
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        Canvas(bmp).drawText(text, 20f, -fm.top + 15f, paint)
-        return bmp
-    }
-
-    private fun applyCurrent() {
-        when (tab) {
-            0 -> placePad()
-            1 -> placeTyped()
-        }
+        if (viewMode) setViewMode(false)
+        startActivityForResult(Intent(this, SignStudioActivity::class.java), studioRequest)
     }
 
     // A light transparent band to mark text, placed like a signature
@@ -266,46 +181,6 @@ class SignEditorActivity : Activity() {
         val bmp = Bitmap.createBitmap(300, 60, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(Color.argb(110, 255, 221, 0))
         doc.addSignature(bmp)
-    }
-
-    private fun saveSignatureFromPad() {
-        val ink = pad.toInkBitmap()
-        if (ink == null) {
-            toast("আগে সই আঁকুন")
-            return
-        }
-        SignatureStore.save(this, ink)
-        refreshSaved()
-        toast("সই সংরক্ষিত হয়েছে")
-    }
-
-    // Saved signatures as thumbnails: tap to place, long press to delete
-    private fun refreshSaved() {
-        savedRow.removeAllViews()
-        savedRow.addView(pill("＋ নতুন", Theme.SURFACE_HI, sp = 13f) {
-            tab = 0
-            pad.clear()
-            renderStudio()
-        }, LinearLayout.LayoutParams(dp(92), dp(60)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
-        SignatureStore.list(this).forEach { file ->
-            val bmp = SignatureStore.load(file) ?: return@forEach
-            val thumb = ImageView(this).apply {
-                setImageBitmap(bmp)
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                background = roundBg(Theme.SURFACE_HI, 12)
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                setOnClickListener { doc.addSignature(bmp) }
-                setOnLongClickListener {
-                    SignatureStore.delete(file)
-                    refreshSaved()
-                    toast("সই মুছে গেছে")
-                    true
-                }
-            }
-            savedRow.addView(thumb, LinearLayout.LayoutParams(dp(110), dp(60)).apply {
-                setMargins(dp(3), dp(3), dp(3), dp(3))
-            })
-        }
     }
 
     private fun updatePager() {
@@ -463,29 +338,23 @@ class SignEditorActivity : Activity() {
         updateChrome()
     }
 
-    // View mode: read only. Hides the signing studio and stops signatures from being moved.
+    // View mode: read only. Signatures can't be moved while it is on.
     private fun setViewMode(on: Boolean) {
         viewMode = on
         doc.readOnly = on
-        if (on) studioOpen = false
         viewBtn.text = if (on) "✍ সই করুন" else "👁 দেখা"
         updateChrome()
     }
 
     private fun updateChrome() {
         zoomLabel.text = "${bn((doc.zoom * 100).roundToInt())}%"
-        applyVisibility()
-        updatePager()
-    }
-
-    private fun applyVisibility() {
         val cropping = doc.cropMode
         chrome.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
         // The zoom row stays in full screen so you can always get back out
         zoomRow.visibility = if (!cropping && (zoomVisible || fullscreen)) View.VISIBLE else View.GONE
         cropRow.visibility = if (cropping) View.VISIBLE else View.GONE
         toolbar.visibility = if (fullscreen || cropping) View.GONE else View.VISIBLE
-        studioPanel.visibility = if (!fullscreen && !cropping && !viewMode && studioOpen) View.VISIBLE else View.GONE
+        updatePager()
     }
 
     // Tap the page number to jump to a page
@@ -513,7 +382,7 @@ class SignEditorActivity : Activity() {
     private fun buildUi(): View {
         doc = DocEditorView(this)
         doc.onChanged = { updateChrome() }
-        pad = SignaturePadView(this)
+
         pageLabel = label("", 13f, Theme.MUTED).apply {
             gravity = Gravity.CENTER
             setOnClickListener { askPageNumber() }
@@ -536,10 +405,10 @@ class SignEditorActivity : Activity() {
             }, cellLp(1f))
         }
 
+        // Main actions: back, open, rotate the selected signature, share
         val top = row()
-        top.addView(pill("←", Theme.SURFACE_HI, sp = 18f) { finish() }, cellLp(1f))
+        top.addView(pill("⬅", Theme.SURFACE_HI, sp = 18f) { finish() }, cellLp(1f))
         top.addView(pill("📂", Theme.SURFACE_HI, sp = 16f) { pickFile() }, cellLp(1f))
-        top.addView(pill("💾", Theme.ACCENT, sp = 16f) { chooseSaveFormat() }, cellLp(1f))
         top.addView(pill("↻", Theme.SURFACE_HI, sp = 18f) { doc.rotateSelected() }, cellLp(1f))
         top.addView(pill("📤", Theme.ACCENT, sp = 16f) { shareCurrent() }, cellLp(1f))
 
@@ -548,7 +417,6 @@ class SignEditorActivity : Activity() {
             addView(pill("➖", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(0.8f) }, cellLp(1f))
             addView(zoomLabel, cellLp(1.2f))
             addView(pill("➕", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(1.25f) }, cellLp(1f))
-            addView(pill("✂ ক্রপ", Theme.SURFACE_HI, sp = 13f) { doc.startCrop() }, cellLp(1.1f))
             addView(viewBtn, cellLp(1.2f))
             addView(fsButton, cellLp(1.6f))
         }
@@ -561,27 +429,20 @@ class SignEditorActivity : Activity() {
             addView(pill("✔ ঠিক আছে", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1f))
         }
 
-        studioPanel = buildStudio()
         toolbar = buildToolbar()
-
-        val title = label("নথিতে সই", 22f, Theme.TEXT, bold = true)
-        chrome = listOf(title, top)
+        chrome = listOf(top)
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.BG)
-            setPadding(dp(12), dp(14), dp(12), dp(10))
-            addView(title)
-            addView(top, blockLp(dp(50)).apply { topMargin = dp(10) })
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            addView(top, blockLp(dp(50)))
             addView(pagerBox, blockLp(dp(42)))
             addView(zoomRow, blockLp(dp(46)))
             addView(cropRow, blockLp(dp(46)))
             addView(doc, blockLp(0, 1f).apply { topMargin = dp(6) })
-            addView(studioPanel, blockLp(dp(330)).apply { topMargin = dp(6) })
             addView(toolbar, blockLp(dp(62)).apply { topMargin = dp(6) })
         }
-        renderStudio()
-        refreshSaved()
         updateChrome()
         return content
     }
@@ -597,105 +458,9 @@ class SignEditorActivity : Activity() {
             updateChrome()
         }, cellLp(1f))
         addView(pill("✂\nক্রপ", Theme.SURFACE_HI, sp = 12f) { doc.startCrop() }, cellLp(1f))
-        addView(pill("✍\nসই", Theme.ACCENT, sp = 12f) {
-            if (viewMode) {
-                setViewMode(false)
-                studioOpen = true
-            } else {
-                studioOpen = !studioOpen
-            }
-            updateChrome()
-        }, cellLp(1f))
+        addView(pill("✍\nসই", Theme.ACCENT, sp = 12f) { openStudio() }, cellLp(1f))
         addView(pill("🖍\nহাইলাইট", Theme.SURFACE_HI, sp = 12f) { placeHighlight() }, cellLp(1f))
         addView(pill("⬆\nএক্সপোর্ট", Theme.SURFACE_HI, sp = 12f) { chooseSaveFormat() }, cellLp(1f))
-    }
-
-    // Signing studio: draw, type or upload a signature, then apply it
-    private fun buildStudio(): ScrollView {
-        tabRow = row()
-        savedRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
-
-        drawBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            val styles = row()
-            listOf(Color.BLACK, Color.rgb(45, 95, 210), Color.rgb(220, 50, 60), Color.rgb(25, 140, 70))
-                .forEach { c -> styles.addView(pill("", c, sp = 12f) { pad.inkColor = c }, cellLp(1f)) }
-            styles.addView(pill("চিকন", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 2f }, cellLp(1.3f))
-            styles.addView(pill("মাঝারি", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 4f }, cellLp(1.3f))
-            styles.addView(pill("মোটা", Theme.SURFACE_HI, sp = 13f) { pad.inkWidthDp = 8f }, cellLp(1.3f))
-            addView(styles, blockLp(dp(46)))
-            addView(pad, blockLp(dp(130)).apply { topMargin = dp(6) })
-            val acts = row()
-            acts.addView(pill("🧹 মুছুন", Theme.SURFACE_HI, sp = 13f) { pad.clear() }, cellLp(1f))
-            acts.addView(pill("🖋 সেভ করুন", Theme.SURFACE_HI, sp = 13f) { saveSignatureFromPad() }, cellLp(1f))
-            addView(acts, blockLp(dp(46)))
-        }
-
-        typeInput = EditText(this).apply {
-            hint = "আপনার নাম লিখুন"
-            setSingleLine(true)
-            textSize = 22f
-            setTextColor(Theme.TEXT)
-            setHintTextColor(Theme.MUTED)
-            background = roundBg(Theme.SURFACE_HI, 12)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-        }
-        typeBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(typeInput, blockLp(dp(60)))
-            addView(label("লেখাটি সইয়ের মতো বসবে। বসানোর পর টেনে সরান।", 12f, Theme.MUTED).apply {
-                setPadding(dp(4), dp(8), dp(4), 0)
-            })
-        }
-
-        uploadBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(label("সাদা কাগজে লেখা সইয়ের ছবি নিন। সাদা অংশ স্বচ্ছ হয়ে যাবে।", 13f, Theme.MUTED).apply {
-                gravity = Gravity.CENTER
-            })
-            addView(pill("🖼 ছবি বাছুন", Theme.ACCENT, sp = 14f) { pickSignatureImage() },
-                blockLp(dp(50)).apply { topMargin = dp(12) })
-        }
-
-        applyBtn = pill("✔ সই প্রয়োগ করুন", Theme.GOLD, Color.BLACK, 15f) { applyCurrent() }
-
-        val body = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundBg(Theme.SURFACE, 18)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            addView(tabRow, blockLp(dp(44)))
-            addView(drawBody, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(typeBody, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(uploadBody, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(label("সংরক্ষিত সই", 13f, Theme.TEXT, bold = true).apply {
-                setPadding(dp(3), dp(6), 0, dp(2))
-            })
-            addView(HorizontalScrollView(this@SignEditorActivity).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(savedRow)
-            }, blockLp(dp(66)))
-            addView(applyBtn, blockLp(dp(50)).apply { topMargin = dp(6) })
-        }
-        return ScrollView(this).apply { addView(body) }
-    }
-
-    // Shows the chosen tab and hides the others
-    private fun renderStudio() {
-        tabRow.removeAllViews()
-        tabNames.forEachIndexed { i, name ->
-            val selected = i == tab
-            tabRow.addView(pill(name, if (selected) Theme.GOLD else Theme.SURFACE_HI,
-                if (selected) Color.BLACK else Theme.TEXT, 13f) {
-                tab = i
-                renderStudio()
-            }, cellLp(1f))
-        }
-        drawBody.visibility = if (tab == 0) View.VISIBLE else View.GONE
-        typeBody.visibility = if (tab == 1) View.VISIBLE else View.GONE
-        uploadBody.visibility = if (tab == 2) View.VISIBLE else View.GONE
-        applyBtn.visibility = if (tab == 2) View.GONE else View.VISIBLE
-        applyBtn.text = if (tab == 1) "✔ লেখাটি বসান" else "✔ সই প্রয়োগ করুন"
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

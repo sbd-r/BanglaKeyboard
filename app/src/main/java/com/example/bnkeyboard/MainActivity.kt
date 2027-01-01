@@ -116,7 +116,7 @@ class MainActivity : Activity() {
                 setColor(Theme.SURFACE)
                 if (highlight) setStroke(dp(2), Theme.GOLD)
             }
-            addView(label(icon, 26f, Theme.TEXT))
+            addView(label(icon, 26f, Theme.TEXT).apply { gravity = Gravity.CENTER })
             addView(label(title, 13f, Theme.TEXT, bold = true).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, dp(4), 0, 0)
