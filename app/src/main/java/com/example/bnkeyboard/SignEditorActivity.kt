@@ -145,13 +145,16 @@ class SignEditorActivity : Activity() {
     }
 
     // The file's own name if the provider gives it, otherwise a generic label
-    private fun displayName(uri: Uri): String = try {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
+    private fun displayName(uri: Uri): String {
+        val found: String? = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
         }
-    } catch (e: Exception) {
-        null
-    } ?: "PDF নথি"
+        return found ?: "PDF নথি"
+    }
 
     // Downscales very large photos so they fit in memory
     private fun loadBitmap(uri: Uri): Bitmap? = try {
