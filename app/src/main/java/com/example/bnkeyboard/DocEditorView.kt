@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -74,6 +76,40 @@ class DocEditorView(context: Context) : View(context) {
 
     // Called whenever zoom, pan, crop or page changes so the activity can refresh its buttons
     var onChanged: (() -> Unit)? = null
+
+    // "Place Signature Here" box, as page fractions (left, top, right, bottom). Shown in edit mode
+    // on a page that has no signature yet. It is part of the page, so zoom moves it with the page.
+    var placeHint: RectF? = RectF(0.56f, 0.60f, 0.92f, 0.66f)
+    var onPlaceHintTapped: (() -> Unit)? = null
+    var onDoubleTapPage: (() -> Unit)? = null
+
+    private var tapX = 0f
+    private var tapY = 0f
+    private var tapOnHint = false
+    private var tapMoved = false
+    private val doubleTap = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            onDoubleTapPage?.invoke()
+            return true
+        }
+    })
+    private val hintLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Theme.GOLD
+        style = Paint.Style.STROKE
+    }
+    private val hintFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(34, 212, 175, 55)
+        style = Paint.Style.FILL
+    }
+    private val hintHandle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Theme.GOLD
+        style = Paint.Style.FILL
+    }
+    private val hintText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Theme.GOLD
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
 
     private var lastX = 0f
     private var lastY = 0f
@@ -161,7 +197,13 @@ class DocEditorView(context: Context) : View(context) {
 
     fun addSignature(bmp: Bitmap) {
         if (page == null || cropMode) return
-        val s = PlacedSignature(bmp, 0.5f, 0.5f, 0.3f)
+        // Lands inside the "Place Signature Here" box when it is showing, otherwise in the middle
+        val hint = placeHint
+        val s = if (hint != null && !readOnly && currentSigs().isEmpty()) {
+            PlacedSignature(bmp, (hint.left + hint.right) / 2f, (hint.top + hint.bottom) / 2f, hint.width())
+        } else {
+            PlacedSignature(bmp, 0.5f, 0.5f, 0.3f)
+        }
         currentSigs().add(s)
         selected = s
         invalidate()
@@ -323,9 +365,35 @@ class DocEditorView(context: Context) : View(context) {
             }
             canvas.restore()
         }
+        val hint = placeHint
+        if (!readOnly && !cropMode && hint != null && currentSigs().isEmpty()) {
+            drawPlaceHint(canvas, hint, w, h)
+        }
         canvas.restore()
 
         if (cropMode) drawCropOverlay(canvas, w, h)
+    }
+
+    // Gold box with corner handles. Sizes are divided by the scale so they stay the same on screen.
+    private fun drawPlaceHint(canvas: Canvas, hint: RectF, w: Float, h: Float) {
+        val r = RectF(hint.left * w, hint.top * h, hint.right * w, hint.bottom * h)
+        hintLine.strokeWidth = 2f * density / scale
+        canvas.drawRect(r, hintFill)
+        canvas.drawRect(r, hintLine)
+        val radius = 5f * density / scale
+        canvas.drawCircle(r.left, r.top, radius, hintHandle)
+        canvas.drawCircle(r.right, r.top, radius, hintHandle)
+        canvas.drawCircle(r.right, r.bottom, radius, hintHandle)
+        canvas.drawCircle(r.left, r.bottom, radius, hintHandle)
+        hintText.textSize = 13f * density / scale
+        canvas.drawText("Place Signature Here", r.centerX(), r.centerY() + hintText.textSize / 3f, hintText)
+    }
+
+    // True when a page point is inside the placement box and the box is showing
+    private fun hintContains(px: Float, py: Float, w: Float, h: Float): Boolean {
+        val hint = placeHint ?: return false
+        if (readOnly || currentSigs().isNotEmpty()) return false
+        return px in hint.left * w..hint.right * w && py in hint.top * h..hint.bottom * h
     }
 
     private fun drawCropOverlay(canvas: Canvas, w: Float, h: Float) {
@@ -406,6 +474,7 @@ class DocEditorView(context: Context) : View(context) {
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (cropMode) return handleCrop(e)
+        doubleTap.onTouchEvent(e)
         scaleDetector.onTouchEvent(e)
         val p = page ?: return true
         val w = p.width.toFloat()
@@ -416,6 +485,10 @@ class DocEditorView(context: Context) : View(context) {
                 val py = toPageY(e.y)
                 selected = if (readOnly) null
                     else currentSigs().asReversed().firstOrNull { hit(it, px, py, w, h) }
+                tapX = e.x
+                tapY = e.y
+                tapMoved = false
+                tapOnHint = selected == null && hintContains(px, py, w, h)
                 dragging = selected != null
                 // Pinch zooms the page when no signature is under the fingers
                 zoomGesture = selected == null
@@ -427,9 +500,11 @@ class DocEditorView(context: Context) : View(context) {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 dragging = false
                 panning = false
+                tapOnHint = false
                 if (e.pointerCount == 2) lastPairAngle = pairAngle(e)
             }
             MotionEvent.ACTION_MOVE -> {
+                if (hypot(e.x - tapX, e.y - tapY) > 10f * density) tapMoved = true
                 val s = selected
                 if (s != null && e.pointerCount == 2 && !zoomGesture) {
                     // two fingers turn the signature
@@ -456,6 +531,11 @@ class DocEditorView(context: Context) : View(context) {
                 lastY = e.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                // A plain tap on the placement box opens the signature studio
+                if (e.actionMasked == MotionEvent.ACTION_UP && tapOnHint && !tapMoved) {
+                    onPlaceHintTapped?.invoke()
+                }
+                tapOnHint = false
                 dragging = false
                 panning = false
             }

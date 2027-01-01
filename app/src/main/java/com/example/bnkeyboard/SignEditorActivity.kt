@@ -21,11 +21,14 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +43,10 @@ import kotlin.math.roundToInt
 class SignEditorActivity : Activity() {
 
     private lateinit var doc: DocEditorView
+    private lateinit var titleLabel: TextView
+    private lateinit var topRow: LinearLayout
+    private lateinit var actionRow: LinearLayout
+    private lateinit var exitPill: TextView
     private lateinit var pagerBox: LinearLayout
     private lateinit var pageLabel: TextView
     private lateinit var zoomLabel: TextView
@@ -143,6 +150,7 @@ class SignEditorActivity : Activity() {
             }
             doc.setSource(src)
             oldPfd?.close()
+            titleLabel.text = displayName(uri)
             updatePager()
         } catch (e: Exception) {
             toast("ফাইলটি খোলা যায়নি")
@@ -184,8 +192,8 @@ class SignEditorActivity : Activity() {
     }
 
     private fun updatePager() {
-        pagerBox.visibility = if (doc.pageCount > 1 && !doc.cropMode) View.VISIBLE else View.GONE
-        pageLabel.text = "${bn(doc.currentPage + 1)} / ${bn(doc.pageCount)}"
+        pagerBox.visibility = if (doc.pageCount > 1 && !doc.cropMode && !fullscreen) View.VISIBLE else View.GONE
+        pageLabel.text = if (doc.pageCount > 0) "Page ${doc.currentPage + 1} of ${doc.pageCount}" else ""
     }
 
     // ---------- Save as PDF / JPG / PNG ----------
@@ -347,13 +355,16 @@ class SignEditorActivity : Activity() {
     }
 
     private fun updateChrome() {
-        zoomLabel.text = "${bn((doc.zoom * 100).roundToInt())}%"
+        zoomLabel.text = "${(doc.zoom * 100).roundToInt()}%"
         val cropping = doc.cropMode
         chrome.forEach { it.visibility = if (fullscreen) View.GONE else View.VISIBLE }
-        // The zoom row stays in full screen so you can always get back out
-        zoomRow.visibility = if (!cropping && (zoomVisible || fullscreen)) View.VISIBLE else View.GONE
+        // Full screen shows only the page and the floating exit pill
+        zoomRow.visibility = if (!cropping && zoomVisible && !fullscreen) View.VISIBLE else View.GONE
         cropRow.visibility = if (cropping) View.VISIBLE else View.GONE
         toolbar.visibility = if (fullscreen || cropping) View.GONE else View.VISIBLE
+        exitPill.visibility = if (fullscreen) View.VISIBLE else View.GONE
+        fsButton.text = if (fullscreen) "Exit Full Screen" else "⛶ Full Screen"
+        viewBtn.text = if (viewMode) "👁 View" else "✍ Edit"
         updatePager()
     }
 
@@ -382,85 +393,162 @@ class SignEditorActivity : Activity() {
     private fun buildUi(): View {
         doc = DocEditorView(this)
         doc.onChanged = { updateChrome() }
+        doc.onPlaceHintTapped = { openStudio() }
+        doc.onDoubleTapPage = { setFullscreen(!fullscreen) }
 
-        pageLabel = label("", 13f, Theme.MUTED).apply {
-            gravity = Gravity.CENTER
+        titleLabel = label("Document", 15f, Theme.TEXT, bold = true).apply {
+            setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        pageLabel = label("", 12f, Theme.MUTED).apply {
             setOnClickListener { askPageNumber() }
         }
-        zoomLabel = label("১০০%", 13f, Theme.MUTED).apply { gravity = Gravity.CENTER }
-        fsButton = pill("⛶ ফুল স্ক্রিন", Theme.SURFACE_HI, sp = 13f) { setFullscreen(!fullscreen) }
-        viewBtn = pill("👁 দেখা", Theme.SURFACE_HI, sp = 13f) { setViewMode(!viewMode) }
+        zoomLabel = label("100%", 13f, Theme.TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = bordered(Theme.SURFACE_HI, Theme.BORDER, 14)
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+        fsButton = goldButton("⛶ Full Screen") { setFullscreen(!fullscreen) }
+        viewBtn = pill("✍ Edit", Theme.SURFACE_HI, sp = 12f) { setViewMode(!viewMode) }
 
+        // Top bar: back, title with page counter, zoom, Full Screen
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleLabel)
+            addView(pageLabel)
+        }
+        topRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("⬅", Theme.SURFACE_HI, sp = 18f) { finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(titleBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(10), 0, dp(8), 0)
+            })
+            addView(zoomLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply {
+                setMargins(0, 0, dp(8), 0)
+            })
+            addView(fsButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)))
+        }
+
+        // Actions: open, rotate the selected signature, share, and View / Edit mode
+        actionRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(pill("📂 Open", Theme.SURFACE_HI, sp = 13f) { pickFile() }, cellLp(1f))
+            addView(pill("↻ Rotate", Theme.SURFACE_HI, sp = 13f) { doc.rotateSelected() }, cellLp(1f))
+            addView(pill("📤 Share", Theme.ACCENT, sp = 13f) { shareCurrent() }, cellLp(1f))
+            addView(viewBtn, cellLp(1.3f))
+        }
+
+        // Page steps, shown when the document has more than one page
         pagerBox = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            addView(pill("◀", Theme.SURFACE_HI, sp = 14f) {
+            addView(pill("◀ Prev", Theme.SURFACE_HI, sp = 13f) {
                 doc.goToPage(doc.currentPage - 1)
                 updatePager()
             }, cellLp(1f))
-            addView(pageLabel, cellLp(1.4f))
-            addView(pill("▶", Theme.SURFACE_HI, sp = 14f) {
+            addView(View(this@SignEditorActivity), cellLp(1f))
+            addView(pill("Next ▶", Theme.SURFACE_HI, sp = 13f) {
                 doc.goToPage(doc.currentPage + 1)
                 updatePager()
             }, cellLp(1f))
         }
 
-        // Main actions: back, open, rotate the selected signature, share
-        val top = row()
-        top.addView(pill("⬅", Theme.SURFACE_HI, sp = 18f) { finish() }, cellLp(1f))
-        top.addView(pill("📂", Theme.SURFACE_HI, sp = 16f) { pickFile() }, cellLp(1f))
-        top.addView(pill("↻", Theme.SURFACE_HI, sp = 18f) { doc.rotateSelected() }, cellLp(1f))
-        top.addView(pill("📤", Theme.ACCENT, sp = 16f) { shareCurrent() }, cellLp(1f))
-
+        // Zoom steps, shown from the Zoom tool in the bottom bar
         zoomRow = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(pill("➖", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(0.8f) }, cellLp(1f))
-            addView(zoomLabel, cellLp(1.2f))
+            addView(pill("Reset", Theme.SURFACE_HI, sp = 13f) { doc.zoomBy(1f / doc.zoom) }, cellLp(1f))
             addView(pill("➕", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(1.25f) }, cellLp(1f))
-            addView(viewBtn, cellLp(1.2f))
-            addView(fsButton, cellLp(1.6f))
         }
 
         cropRow = row().apply {
             visibility = View.GONE
             gravity = Gravity.CENTER_VERTICAL
-            addView(pill("✖ বাতিল", Theme.SURFACE_HI, sp = 13f) { doc.cancelCrop() }, cellLp(1f))
-            addView(pill("↺ রিসেট", Theme.SURFACE_HI, sp = 13f) { doc.resetCrop() }, cellLp(1f))
-            addView(pill("✔ ঠিক আছে", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1f))
+            addView(pill("✖ Cancel", Theme.SURFACE_HI, sp = 13f) { doc.cancelCrop() }, cellLp(1f))
+            addView(pill("↺ Reset", Theme.SURFACE_HI, sp = 13f) { doc.resetCrop() }, cellLp(1f))
+            addView(pill("✔ Apply", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1f))
+        }
+
+        // Floating pill that leaves full screen; shown only in full screen
+        exitPill = label("⛶ Exit Full Screen", 13f, Theme.GOLD, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = bordered(Color.argb(225, 18, 27, 39), Theme.GOLD, 22)
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            isClickable = true
+            setOnClickListener { setFullscreen(false) }
+            visibility = View.GONE
         }
 
         toolbar = buildToolbar()
-        chrome = listOf(top)
+        chrome = listOf(topRow, actionRow)
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Theme.BG)
             setPadding(dp(10), dp(10), dp(10), dp(10))
-            addView(top, blockLp(dp(50)))
+            addView(topRow, blockLp(dp(54)))
+            addView(actionRow, blockLp(dp(46)).apply { topMargin = dp(6) })
             addView(pagerBox, blockLp(dp(42)))
             addView(zoomRow, blockLp(dp(46)))
             addView(cropRow, blockLp(dp(46)))
             addView(doc, blockLp(0, 1f).apply { topMargin = dp(6) })
             addView(toolbar, blockLp(dp(62)).apply { topMargin = dp(6) })
         }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Theme.BG)
+            addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            addView(
+                exitPill,
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                    .apply { bottomMargin = dp(28) }
+            )
+        }
         updateChrome()
-        return content
+        return root
     }
 
-    // Bottom toolbar: zoom, crop, sign, highlight, export
+    // Gold-outlined button used for Full Screen
+    private fun goldButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        textSize = 13f
+        setTextColor(Theme.GOLD)
+        background = bordered(tint(Theme.GOLD, 28), Theme.GOLD, 20, 2)
+        setPadding(dp(14), 0, dp(14), 0)
+        setOnClickListener { onClick() }
+    }
+
+    // File name for the title bar, taken from the content provider
+    private fun displayName(uri: Uri): String {
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val name = c.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
+        } catch (e: Exception) {
+            // Fall back to the last part of the path below
+        }
+        return uri.lastPathSegment ?: "Document"
+    }
+
+    // Bottom toolbar: zoom, crop, sign, draw, highlight, export
+    // Sign and Draw both open the signature studio, which starts on its drawing tab
     private fun buildToolbar(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(Theme.SURFACE)
-        setPadding(dp(6), dp(4), dp(6), dp(4))
-        addView(pill("🔍\nজুম", Theme.SURFACE_HI, sp = 12f) {
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        addView(pill("🔍\nZoom", Theme.SURFACE_HI, sp = 11f) {
             zoomVisible = !zoomVisible
             updateChrome()
         }, cellLp(1f))
-        addView(pill("✂\nক্রপ", Theme.SURFACE_HI, sp = 12f) { doc.startCrop() }, cellLp(1f))
-        addView(pill("✍\nসই", Theme.ACCENT, sp = 12f) { openStudio() }, cellLp(1f))
-        addView(pill("🖍\nহাইলাইট", Theme.SURFACE_HI, sp = 12f) { placeHighlight() }, cellLp(1f))
-        addView(pill("⬆\nএক্সপোর্ট", Theme.SURFACE_HI, sp = 12f) { chooseSaveFormat() }, cellLp(1f))
+        addView(pill("✂\nCrop", Theme.SURFACE_HI, sp = 11f) { doc.startCrop() }, cellLp(1f))
+        addView(pill("✍\nSign", Theme.ACCENT, sp = 11f) { openStudio() }, cellLp(1f))
+        addView(pill("🖊\nDraw", Theme.SURFACE_HI, sp = 11f) { openStudio() }, cellLp(1f))
+        addView(pill("🖍\nHighlight", Theme.SURFACE_HI, sp = 11f) { placeHighlight() }, cellLp(1f))
+        addView(pill("⬆\nExport", Theme.SURFACE_HI, sp = 11f) { chooseSaveFormat() }, cellLp(1f))
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
