@@ -19,6 +19,7 @@ object Theme {
     val ACCENT: Int = Color.rgb(79, 140, 255)
     val TEXT: Int = Color.rgb(245, 246, 250)
     val MUTED: Int = Color.rgb(150, 156, 172)
+    val GOLD: Int = Color.rgb(242, 190, 80)
 }
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

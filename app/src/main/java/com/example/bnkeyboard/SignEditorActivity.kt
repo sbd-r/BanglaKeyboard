@@ -21,6 +21,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.view.Gravity
 import android.text.InputType
 import android.view.View
@@ -135,12 +136,22 @@ class SignEditorActivity : Activity() {
                 src = ImageSource(bmp)
             }
             doc.setSource(src)
+            if (isPdf) Recents.add(this, displayName(uri), "pdf")
             oldPfd?.close()
             updatePager()
         } catch (e: Exception) {
             toast("ফাইলটি খোলা যায়নি")
         }
     }
+
+    // The file's own name if the provider gives it, otherwise a generic label
+    private fun displayName(uri: Uri): String = try {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    } ?: "PDF নথি"
 
     // Downscales very large photos so they fit in memory
     private fun loadBitmap(uri: Uri): Bitmap? = try {
@@ -287,7 +298,7 @@ class SignEditorActivity : Activity() {
             "jpg" -> "image/jpeg"
             else -> "image/png"
         }
-        val name = "swakkhor_${System.currentTimeMillis()}.$ext"
+        val name = "signdoc_${System.currentTimeMillis()}.$ext"
         try {
             val where = writeToDownloads(name, mime) { out ->
                 if (ext == "pdf") {
@@ -300,6 +311,7 @@ class SignEditorActivity : Activity() {
                     bmp.recycle()
                 }
             }
+            Recents.add(this, name, "signed")
             toast("সেভ হয়েছে: $where")
         } catch (e: Exception) {
             toast("সেভ করা যায়নি")

@@ -4,13 +4,19 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -18,83 +24,208 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 
-// Home screen of SignDoc
+// Home screen of SignDoc: main actions, filters, recent documents and bottom navigation
 class MainActivity : Activity() {
 
     private val scanRequest = 4001
+    private lateinit var scroll: ScrollView
+    private lateinit var chipRow: LinearLayout
+    private lateinit var recentBox: LinearLayout
+    private var filterKind: String? = null
+
+    private val filters: List<Pair<String?, String>> = listOf(
+        null to "সব",
+        "scanned" to "স্ক্যান",
+        "signed" to "সই করা",
+        "pdf" to "PDF"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(32), dp(20), dp(24))
+            setPadding(dp(18), dp(24), dp(18), dp(16))
+        }
+        content.addView(header())
+        content.addView(actionRow(), blockLp(dp(118)).apply { topMargin = dp(20) })
+
+        chipRow = row()
+        content.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        }, blockLp(dp(46)).apply { topMargin = dp(18) })
+
+        content.addView(label("সাম্প্রতিক নথি", 17f, Theme.TEXT, bold = true).apply {
+            setPadding(dp(3), dp(18), 0, dp(8))
+        })
+        recentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(recentBox)
+        content.addView(settingsCard(), blockLp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(22) })
+
+        scroll = ScrollView(this).apply { addView(content) }
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Theme.BG)
+            addView(scroll, blockLp(0, 1f))
+            addView(bottomNav(), blockLp(dp(66)))
+        }
+        setContentView(page)
+
+        renderRecents()
+        UpdateWorker.schedule(this)
+        requestNotificationPermissionIfNeeded()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        renderRecents()
+    }
+
+    // ---------- Layout pieces ----------
+
+    private fun header(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label("Sign", 30f, Theme.TEXT, bold = true))
+            addView(label("Doc", 30f, Theme.GOLD, bold = true))
+            addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
+            addView(label("🔔", 20f, Theme.MUTED))
+        })
+        addView(label("ছবি ও PDF-এ সই, স্ক্যান ও দেখা", 13f, Theme.MUTED).apply {
+            setPadding(0, dp(2), 0, 0)
+        })
+    }
+
+    private fun actionRow(): LinearLayout = row().apply {
+        addView(actionCard("📷", "স্ক্যান\nকরুন", highlight = false) { startScan() }, cellLp(1f))
+        addView(actionCard("✍", "PDF-এ\nসই করুন", highlight = true) { openEditor() }, cellLp(1f))
+        addView(actionCard("📂", "ফাইল\nইমপোর্ট", highlight = false) { openEditor() }, cellLp(1f))
+    }
+
+    private fun actionCard(icon: String, title: String, highlight: Boolean, onClick: () -> Unit): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(18).toFloat()
+                setColor(Theme.SURFACE)
+                if (highlight) setStroke(dp(2), Theme.GOLD)
+            }
+            addView(label(icon, 26f, Theme.TEXT))
+            addView(label(title, 13f, Theme.TEXT, bold = true).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, 0)
+            })
+            isClickable = true
+            setOnClickListener { onClick() }
         }
 
-        root.addView(label("SignDoc", 34f, Theme.TEXT, bold = true))
-        root.addView(label("ছবি ও PDF-এ সই বসান, সেভ করুন বা শেয়ার করুন", 15f, Theme.MUTED).apply {
-            setPadding(0, dp(4), 0, 0)
-        })
+    private fun renderRecents() {
+        chipRow.removeAllViews()
+        filters.forEach { (kind, name) ->
+            val selected = kind == filterKind
+            val chip = pill(name, if (selected) Theme.GOLD else Theme.SURFACE_HI,
+                if (selected) Color.BLACK else Theme.TEXT, 13f) {
+                filterKind = kind
+                renderRecents()
+            }
+            chipRow.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+        }
 
-        root.addView(
-            pill("📂  নথি খুলুন", Theme.ACCENT, sp = 17f) {
-                startActivity(Intent(this, SignEditorActivity::class.java))
-            },
-            blockLp(dp(56)).apply { topMargin = dp(24) }
-        )
+        recentBox.removeAllViews()
+        val items = Recents.list(this, filterKind)
+        if (items.isEmpty()) {
+            recentBox.addView(label("এখনো কোনো নথি নেই। স্ক্যান করুন বা PDF খুলুন।", 13f, Theme.MUTED).apply {
+                setPadding(dp(4), dp(10), dp(4), dp(10))
+            })
+        } else {
+            items.forEach { item ->
+                recentBox.addView(recentRow(item), blockLp(ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(8)
+                })
+            }
+        }
+    }
 
-        // Camera document scanner: edges are found automatically, pages can be added in one go
-        root.addView(
-            pill("📷  ডকুমেন্ট স্ক্যান করুন", Theme.SURFACE_HI, sp = 17f) { startScan() },
-            blockLp(dp(56)).apply { topMargin = dp(10) }
-        )
+    private fun recentRow(item: Recents.Item): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        background = roundBg(Theme.SURFACE, 16)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        addView(label(iconFor(item.kind), 22f, Theme.TEXT),
+            LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT))
+        val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        text.addView(label(item.name, 15f, Theme.TEXT, bold = true))
+        text.addView(label("${kindLabel(item.kind)} • ${Recents.formatTime(item.time)}", 12f, Theme.MUTED))
+        addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(label("›", 20f, Theme.MUTED))
+    }
 
-        // Floating signature button over other apps
-        val floating = card()
-        floating.addView(label("ভাসমান সই বাটন", 17f, Theme.TEXT, bold = true))
-        floating.addView(label(
-            "অন্য অ্যাপের ওপরে একটি ✍ বাটন থাকবে। তিনবার দ্রুত ক্লিক করলে সই প্যাড খুলবে।",
+    private fun iconFor(kind: String): String = when (kind) {
+        "scanned" -> "📷"
+        "signed" -> "✍"
+        else -> "📄"
+    }
+
+    private fun kindLabel(kind: String): String = when (kind) {
+        "scanned" -> "স্ক্যান"
+        "signed" -> "সই করা"
+        else -> "PDF"
+    }
+
+    private fun settingsCard(): LinearLayout = card().apply {
+        addView(label("সেটিংস ও সহায়তা", 17f, Theme.TEXT, bold = true))
+        addView(label("ভাসমান সই বাটন", 14f, Theme.TEXT, bold = true).apply { setPadding(0, dp(12), 0, 0) })
+        addView(label(
+            "অন্য অ্যাপের ওপরে ✍ বাটন থাকবে। তিনবার দ্রুত চাপলে নথি খুলবে, ধরে রাখলে সই প্যাড।",
             13f, Theme.MUTED
         ))
-        val floatingRow = row()
-        floatingRow.addView(pill("চালু করুন", Theme.ACCENT, sp = 14f) { startFloating() }, cellLp(1f))
-        floatingRow.addView(pill("বন্ধ করুন", Theme.SURFACE_HI, sp = 14f) {
-            stopService(Intent(this, FloatingSignService::class.java))
-        }, cellLp(1f))
-        floating.addView(floatingRow, blockLp(dp(48)).apply { topMargin = dp(10) })
-        root.addView(floating, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+        addView(row().apply {
+            addView(pill("চালু করুন", Theme.ACCENT, sp = 14f) { startFloating() }, cellLp(1f))
+            addView(pill("বন্ধ করুন", Theme.SURFACE_HI, sp = 14f) {
+                stopService(Intent(this@MainActivity, FloatingSignService::class.java))
+            }, cellLp(1f))
+        }, blockLp(dp(48)).apply { topMargin = dp(10) })
+        addView(pill("🔄  আপডেট চেক করুন", Theme.SURFACE_HI, sp = 15f) {
+            UpdateWorker.checkNow(this@MainActivity)
+            Toast.makeText(this@MainActivity, "আপডেট দেখা হচ্ছে…", Toast.LENGTH_SHORT).show()
+        }, blockLp(dp(48)).apply { topMargin = dp(10) })
 
-        // How to use
-        val how = card()
-        how.addView(label("কীভাবে ব্যবহার করবেন", 17f, Theme.TEXT, bold = true))
+        addView(label("কীভাবে ব্যবহার করবেন", 14f, Theme.TEXT, bold = true).apply { setPadding(0, dp(16), 0, 0) })
         listOf(
             "১. গ্যালারি বা ফাইল ম্যানেজারে ছবি বা PDF-এর ওপর চাপুন",
             "২. 'SignDoc' দিয়ে খুলুন বাছুন",
             "৩. সই আঁকুন এবং জায়গামতো বসান",
             "৪. PNG, JPG বা PDF হিসেবে সেভ করুন, অথবা শেয়ার করুন"
         ).forEach { step ->
-            how.addView(label(step, 14f, Theme.MUTED).apply { setPadding(0, dp(8), 0, 0) })
+            addView(label(step, 13f, Theme.MUTED).apply { setPadding(0, dp(6), 0, 0) })
         }
-        root.addView(how, blockLp(ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-
-        // Update check: background every 12 hours, plus a button to check now
-        root.addView(
-            pill("🔄  আপডেট চেক করুন", Theme.SURFACE_HI, sp = 15f) {
-                UpdateWorker.checkNow(this)
-                android.widget.Toast.makeText(this, "আপডেট দেখা হচ্ছে…", android.widget.Toast.LENGTH_SHORT).show()
-            },
-            blockLp(dp(50)).apply { topMargin = dp(16) }
-        )
-        UpdateWorker.schedule(this)
-        requestNotificationPermissionIfNeeded()
-
-        setContentView(ScrollView(this).apply {
-            setBackgroundColor(Theme.BG)
-            addView(root)
-        })
     }
 
-    // Opens the Google ML Kit scanner; its result comes back in onActivityResult
+    private fun bottomNav(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(Theme.SURFACE)
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        addView(pill("🏠\nহোম", Theme.SURFACE, sp = 12f) { scroll.smoothScrollTo(0, 0) }, cellLp(1f))
+        addView(pill("📂\nখুলুন", Theme.SURFACE, sp = 12f) { openEditor() }, cellLp(1f))
+        addView(pill("📷\nস্ক্যান", Theme.ACCENT, sp = 12f) { startScan() }, cellLp(1f))
+        addView(pill("⚙\nসেটিংস", Theme.SURFACE, sp = 12f) { scroll.fullScroll(View.FOCUS_DOWN) }, cellLp(1f))
+    }
+
+    // ---------- Actions ----------
+
+    // The editor asks for a file when none is open
+    private fun openEditor() {
+        startActivity(Intent(this, SignEditorActivity::class.java))
+    }
+
+    // Opens the ML Kit scanner; its result comes back in onActivityResult
     private fun startScan() {
         val options = GmsDocumentScannerOptions.Builder()
             .setGalleryImportAllowed(true)
@@ -108,7 +239,7 @@ class MainActivity : Activity() {
                 startIntentSenderForResult(sender, scanRequest, null, 0, 0, 0)
             }
             .addOnFailureListener {
-                android.widget.Toast.makeText(this, "স্ক্যানার চালু করা যায়নি", android.widget.Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "স্ক্যানার চালু করা যায়নি", Toast.LENGTH_SHORT).show()
             }
     }
 
@@ -121,6 +252,7 @@ class MainActivity : Activity() {
             val out = File(cacheDir, "scan/scan_${System.currentTimeMillis()}.pdf")
             out.parentFile?.mkdirs()
             contentResolver.openInputStream(pdfUri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
+            Recents.add(this, "স্ক্যান করা নথি", "scanned")
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
             startActivity(Intent(this, SignEditorActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
@@ -128,7 +260,7 @@ class MainActivity : Activity() {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             })
         } catch (e: Exception) {
-            android.widget.Toast.makeText(this, "স্ক্যান করা নথি খোলা যায়নি", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "স্ক্যান করা নথি খোলা যায়নি", Toast.LENGTH_SHORT).show()
         }
     }
 
