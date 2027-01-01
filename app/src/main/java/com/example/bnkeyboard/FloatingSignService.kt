@@ -40,6 +40,7 @@ class FloatingSignService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
+        Theme.load(this)
         super.onCreate()
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         startForegroundNow()
@@ -181,12 +182,12 @@ class FloatingSignService : Service() {
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(235, 28, 28, 34))
+            setBackgroundColor(tint(Theme.SURFACE, 240))
             setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         box.addView(TextView(this).apply {
             text = "এখানে সই করুন"
-            setTextColor(Color.WHITE)
+            setTextColor(Theme.TEXT)
             textSize = 14f
         })
         box.addView(pad, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)).apply {
@@ -197,14 +198,14 @@ class FloatingSignService : Service() {
         listOf(Color.BLACK, Color.rgb(30, 80, 220), Color.rgb(220, 40, 40)).forEach { c ->
             styles.addView(btn("", c) { pad.inkColor = c }, weight(1f))
         }
-        styles.addView(btn("চিকন", Color.rgb(61, 61, 75)) { pad.inkWidthDp = 2f }, weight(1.3f))
-        styles.addView(btn("মোটা", Color.rgb(61, 61, 75)) { pad.inkWidthDp = 8f }, weight(1.3f))
+        styles.addView(btn("চিকন", Theme.SURFACE_HI) { pad.inkWidthDp = 2f }, weight(1.3f))
+        styles.addView(btn("মোটা", Theme.SURFACE_HI) { pad.inkWidthDp = 8f }, weight(1.3f))
         box.addView(styles, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        actions.addView(btn("🗑 মুছুন", Color.rgb(61, 61, 75)) { pad.clear() }, weight(1f))
-        actions.addView(btn("💾 সেভ", Color.rgb(79, 140, 255)) { saveSignature(pad) }, weight(1.5f))
-        actions.addView(btn("✖ বন্ধ", Color.rgb(61, 61, 75)) { removePanel() }, weight(1f))
+        actions.addView(btn("🗑 মুছুন", Theme.SURFACE_HI) { pad.clear() }, weight(1f))
+        actions.addView(btn("💾 সেভ", Theme.ACCENT) { saveSignature(pad) }, weight(1.5f))
+        actions.addView(btn("✖ বন্ধ", Theme.SURFACE_HI) { removePanel() }, weight(1f))
         box.addView(actions, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
 
         val lp = WindowManager.LayoutParams(
@@ -259,7 +260,7 @@ class FloatingSignService : Service() {
         text = label
         isAllCaps = false
         textSize = 14f
-        setTextColor(Color.WHITE)
+        setTextColor(Theme.TEXT)
         setPadding(0, 0, 0, 0)
         minWidth = 0
         minimumWidth = 0

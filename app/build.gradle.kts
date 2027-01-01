@@ -54,7 +54,6 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.work:work-runtime-ktx:2.9.0")
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     // On-device text recognition (Latin script). Bengali is not covered by this model.
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // Bengali OCR engine (Tesseract). The Bengali language file is downloaded on the phone at first use.

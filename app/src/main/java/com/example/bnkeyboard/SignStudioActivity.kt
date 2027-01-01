@@ -49,12 +49,12 @@ class SignStudioActivity : Activity() {
 
     private var tab = 0                 // 0 Draw, 1 Type, 2 Upload
     private var inkIndex = 0
-    private val tabNames = listOf("Draw", "Type", "Upload")
+    private val tabNames = listOf("আঁকুন", "লিখুন", "ছবি")
     private val inkColors = listOf(
         Color.BLACK,
         Color.rgb(45, 95, 210),
         Theme.GOLD,
-        Color.WHITE
+        Color.rgb(220, 40, 40)
     )
     private val inkNames = listOf("Black", "Blue", "Gold", "White")
     private val photoRequest = 501
@@ -75,7 +75,7 @@ class SignStudioActivity : Activity() {
         pad = SignaturePadView(this).apply { showBaseline = true }
 
         typeInput = EditText(this).apply {
-            hint = "Type your name"
+            hint = "নাম লিখুন"
             setSingleLine(true)
             textSize = 26f
             typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
@@ -92,7 +92,7 @@ class SignStudioActivity : Activity() {
                 renderTabs()
             }
         }
-        clearBtn = pill("Clear", Theme.SURFACE_HI, Theme.GOLD, 14f) { clearCurrent() }
+        clearBtn = pill("মুছুন", Theme.SURFACE_HI, Theme.GOLD, 14f) { clearCurrent() }
         val tabBar = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             tabButtons.forEach { addView(it, cellLp(1f)) }
@@ -123,7 +123,7 @@ class SignStudioActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(swatchRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)))
             addView(
-                label("Thickness", 12f, Theme.MUTED).apply { setPadding(dp(12), 0, dp(6), 0) },
+                label("মোটা-চিকন", 12f, Theme.MUTED).apply { setPadding(dp(12), 0, dp(6), 0) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             )
             addView(thickness, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -139,7 +139,7 @@ class SignStudioActivity : Activity() {
         typeBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(typeInput, blockLp(dp(72)).apply { topMargin = dp(12) })
-            addView(label("Your name is drawn in italic script.", 13f, Theme.MUTED).apply {
+            addView(label("আপনার নাম বাঁকা অক্ষরে লেখা হবে।", 13f, Theme.MUTED).apply {
                 setPadding(dp(4), dp(10), dp(4), 0)
             })
         }
@@ -148,10 +148,10 @@ class SignStudioActivity : Activity() {
         uploadBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            addView(label("Use a photo of a signature on white paper. White areas become transparent.", 14f, Theme.MUTED).apply {
+            addView(label("সাদা কাগজে লেখা সইয়ের ছবি নিন। সাদা অংশ স্বচ্ছ হয়ে যাবে।", 14f, Theme.MUTED).apply {
                 gravity = Gravity.CENTER
             })
-            addView(pill("Choose Photo", Theme.ACCENT, sp = 15f) { pickPhoto() },
+            addView(pill("ছবি বাছুন", Theme.ACCENT, sp = 15f) { pickPhoto() },
                 blockLp(dp(52)).apply { topMargin = dp(14) })
         }
 
@@ -168,11 +168,11 @@ class SignStudioActivity : Activity() {
             addView(savedRow)
         }
 
-        applyBtn = pill("Apply Signature", Theme.GOLD, Color.BLACK, 16f) { applyCurrent() }
+        applyBtn = pill("সই প্রয়োগ করুন", Theme.GOLD, Color.BLACK, 16f) { applyCurrent() }
 
         val header = row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(label("Signature Studio", 20f, Theme.TEXT, bold = true),
+            addView(label("সই স্টুডিও", 20f, Theme.TEXT, bold = true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(pill("✖", Theme.SURFACE_HI, sp = 16f) {
                 setResult(RESULT_CANCELED)
@@ -187,7 +187,7 @@ class SignStudioActivity : Activity() {
             addView(header, blockLp(dp(46)))
             addView(tabBar, blockLp(dp(46)).apply { topMargin = dp(6) })
             addView(bodyBox, blockLp(0, 1f).apply { topMargin = dp(8) })
-            addView(label("Saved signatures", 13f, Theme.MUTED).apply { setPadding(dp(3), dp(10), 0, dp(4)) })
+            addView(label("সংরক্ষিত সই", 13f, Theme.MUTED).apply { setPadding(dp(3), dp(10), 0, dp(4)) })
             addView(savedScroll, blockLp(dp(72)))
             addView(applyBtn, blockLp(dp(54)).apply { topMargin = dp(10) })
         }
@@ -232,7 +232,7 @@ class SignStudioActivity : Activity() {
     // Saved signatures as thumbnails: tap to use, long press to delete
     private fun refreshSaved() {
         savedRow.removeAllViews()
-        val create = label("+\nCreate Now", 12f, Theme.GOLD, bold = true).apply {
+        val create = label("+\nনতুন সই", 12f, Theme.GOLD, bold = true).apply {
             gravity = Gravity.CENTER
             background = bordered(Theme.SURFACE, Theme.GOLD, 12)
             isClickable = true
@@ -255,7 +255,7 @@ class SignStudioActivity : Activity() {
                 setOnLongClickListener {
                     SignatureStore.delete(file)
                     refreshSaved()
-                    toast("Signature deleted")
+                    toast("সই মুছে ফেলা হয়েছে")
                     true
                 }
             }
@@ -279,10 +279,10 @@ class SignStudioActivity : Activity() {
     private fun applyCurrent() {
         if (tab == 0) {
             val ink = pad.toInkBitmap()
-            if (ink == null) toast("Draw a signature first") else finishWith(SignatureStore.save(this, ink))
+            if (ink == null) toast("আগে সই আঁকুন") else finishWith(SignatureStore.save(this, ink))
         } else if (tab == 1) {
             val text = typeInput.text.toString().trim()
-            if (text.isEmpty()) toast("Type your name first") else finishWith(SignatureStore.save(this, renderText(text)))
+            if (text.isEmpty()) toast("আগে নাম লিখুন") else finishWith(SignatureStore.save(this, renderText(text)))
         }
     }
 
@@ -307,7 +307,7 @@ class SignStudioActivity : Activity() {
         val uri: Uri = data?.data ?: return
         val photo = loadPhoto(uri)
         if (photo == null) {
-            toast("Could not open the photo")
+            toast("ছবিটি খোলা যায়নি")
             return
         }
         finishWith(SignatureStore.save(this, signatureFromPhoto(photo)))

@@ -196,7 +196,7 @@ class SignEditorActivity : Activity() {
 
     private fun updatePager() {
         pagerBox.visibility = if (doc.pageCount > 1 && !doc.cropMode && !fullscreen) View.VISIBLE else View.GONE
-        pageLabel.text = if (doc.pageCount > 0) "Page ${doc.currentPage + 1} of ${doc.pageCount}" else ""
+        pageLabel.text = if (doc.pageCount > 0) "পাতা ${bn(doc.currentPage + 1)} / ${bn(doc.pageCount)}" else ""
     }
 
     // ---------- Save as PDF / JPG / PNG ----------
@@ -366,8 +366,8 @@ class SignEditorActivity : Activity() {
         cropRow.visibility = if (cropping) View.VISIBLE else View.GONE
         toolbar.visibility = if (fullscreen || cropping) View.GONE else View.VISIBLE
         exitPill.visibility = if (fullscreen) View.VISIBLE else View.GONE
-        fsButton.text = if (fullscreen) "Exit Full Screen" else "⛶ Full Screen"
-        viewBtn.text = if (viewMode) "👁 View" else "✍ Edit"
+        fsButton.text = if (fullscreen) "⛶ পূর্ণ পর্দা বন্ধ" else "⛶ পূর্ণ পর্দা"
+        viewBtn.text = if (viewMode) "👁 দেখা" else "✍ সম্পাদনা"
         undoBtn.isEnabled = doc.canUndo
         undoBtn.alpha = if (doc.canUndo) 1f else 0.35f
         redoBtn.isEnabled = doc.canRedo
@@ -415,8 +415,8 @@ class SignEditorActivity : Activity() {
             background = bordered(Theme.SURFACE_HI, Theme.BORDER, 14)
             setPadding(dp(10), 0, dp(10), 0)
         }
-        fsButton = goldButton("⛶ Full Screen") { setFullscreen(!fullscreen) }
-        viewBtn = pill("✍ Edit", Theme.SURFACE_HI, sp = 12f) { setViewMode(!viewMode) }
+        fsButton = goldButton("⛶ পূর্ণ পর্দা") { setFullscreen(!fullscreen) }
+        viewBtn = pill("✍ সম্পাদনা", Theme.SURFACE_HI, sp = 12f) { setViewMode(!viewMode) }
 
         // Top bar: back, title with page counter, zoom, Full Screen
         val titleBox = LinearLayout(this).apply {
@@ -457,12 +457,12 @@ class SignEditorActivity : Activity() {
         pagerBox = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            addView(pill("◀ Prev", Theme.SURFACE_HI, sp = 13f) {
+            addView(pill("◀ আগে", Theme.SURFACE_HI, sp = 13f) {
                 doc.goToPage(doc.currentPage - 1)
                 updatePager()
             }, cellLp(1f))
             addView(View(this@SignEditorActivity), cellLp(1f))
-            addView(pill("Next ▶", Theme.SURFACE_HI, sp = 13f) {
+            addView(pill("পরে ▶", Theme.SURFACE_HI, sp = 13f) {
                 doc.goToPage(doc.currentPage + 1)
                 updatePager()
             }, cellLp(1f))
@@ -472,20 +472,20 @@ class SignEditorActivity : Activity() {
         zoomRow = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(pill("➖", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(0.8f) }, cellLp(1f))
-            addView(pill("Reset", Theme.SURFACE_HI, sp = 13f) { doc.zoomBy(1f / doc.zoom) }, cellLp(1f))
+            addView(pill("রিসেট", Theme.SURFACE_HI, sp = 13f) { doc.zoomBy(1f / doc.zoom) }, cellLp(1f))
             addView(pill("➕", Theme.SURFACE_HI, sp = 14f) { doc.zoomBy(1.25f) }, cellLp(1f))
         }
 
         cropRow = row().apply {
             visibility = View.GONE
             gravity = Gravity.CENTER_VERTICAL
-            addView(pill("✖ Cancel", Theme.SURFACE_HI, sp = 13f) { doc.cancelCrop() }, cellLp(1f))
-            addView(pill("↺ Reset", Theme.SURFACE_HI, sp = 13f) { doc.resetCrop() }, cellLp(1f))
-            addView(pill("✔ Apply", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1f))
+            addView(pill("✖ বাতিল", Theme.SURFACE_HI, sp = 13f) { doc.cancelCrop() }, cellLp(1f))
+            addView(pill("↺ রিসেট", Theme.SURFACE_HI, sp = 13f) { doc.resetCrop() }, cellLp(1f))
+            addView(pill("✔ প্রয়োগ", Theme.ACCENT, sp = 13f) { doc.applyCrop() }, cellLp(1f))
         }
 
         // Floating pill that leaves full screen; shown only in full screen
-        exitPill = label("⛶ Exit Full Screen", 13f, Theme.GOLD, bold = true).apply {
+        exitPill = label("⛶ পূর্ণ পর্দা বন্ধ করুন", 13f, Theme.GOLD, bold = true).apply {
             gravity = Gravity.CENTER
             background = bordered(Color.argb(225, 18, 27, 39), Theme.GOLD, 22)
             setPadding(dp(18), dp(10), dp(18), dp(10))
@@ -548,23 +548,22 @@ class SignEditorActivity : Activity() {
         return uri.lastPathSegment ?: "Document"
     }
 
-    // Bottom toolbar: zoom, crop, sign, draw, highlight, export
-    // Sign and Draw both open the signature studio, which starts on its drawing tab
+    // Bottom toolbar: zoom, crop, sign, highlight, OCR, save
+    // Sign opens the signature studio on its drawing tab
     private fun buildToolbar(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(Theme.SURFACE)
         setPadding(dp(4), dp(4), dp(4), dp(4))
-        addView(pill("🔍\nZoom", Theme.SURFACE_HI, sp = 11f) {
+        addView(pill("🔍\nজুম", Theme.SURFACE_HI, sp = 11f) {
             zoomVisible = !zoomVisible
             updateChrome()
         }, cellLp(1f))
-        addView(pill("✂\nCrop", Theme.SURFACE_HI, sp = 11f) { doc.startCrop() }, cellLp(1f))
-        addView(pill("✍\nSign", Theme.ACCENT, sp = 11f) { openStudio() }, cellLp(1f))
-        addView(pill("🖊\nDraw", Theme.SURFACE_HI, sp = 11f) { openStudio() }, cellLp(1f))
-        addView(pill("🖍\nHighlight", Theme.SURFACE_HI, sp = 11f) { placeHighlight() }, cellLp(1f))
+        addView(pill("✂\nক্রপ", Theme.SURFACE_HI, sp = 11f) { doc.startCrop() }, cellLp(1f))
+        addView(pill("✍\nসই", Theme.ACCENT, sp = 11f) { openStudio() }, cellLp(1f))
+        addView(pill("🖍\nহাইলাইট", Theme.SURFACE_HI, sp = 11f) { placeHighlight() }, cellLp(1f))
         addView(pill("🔤\nOCR", Theme.SURFACE_HI, sp = 11f) { runOcr() }, cellLp(1f))
-        addView(pill("⬆\nExport", Theme.SURFACE_HI, sp = 11f) { chooseSaveFormat() }, cellLp(1f))
+        addView(pill("⬆\nসেভ", Theme.SURFACE_HI, sp = 11f) { chooseSaveFormat() }, cellLp(1f))
     }
 
     // Asks for the language, then reads the current page

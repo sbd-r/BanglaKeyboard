@@ -168,5 +168,5 @@ fun Context.scanButton(onClick: () -> Unit): LinearLayout =
             gravity = Gravity.CENTER
             background = bordered(Theme.SURFACE_HI, Theme.GOLD, 30, 2)
         }, LinearLayout.LayoutParams(dp(60), dp(60)).apply { topMargin = dp(-22) })
-        addView(label("Scan", 11f, Theme.GOLD).apply { gravity = Gravity.CENTER })
+        addView(label("স্ক্যান", 11f, Theme.GOLD).apply { gravity = Gravity.CENTER })
     }

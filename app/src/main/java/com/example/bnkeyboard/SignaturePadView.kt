@@ -95,7 +95,7 @@ class SignaturePadView(context: Context) : View(context) {
             val y = height * 0.72f
             canvas.drawLine(width * 0.08f, y, width * 0.92f, y, baselinePaint)
             if (strokes.isEmpty()) {
-                canvas.drawText("Sign here on the line", width / 2f, y - 10f * density, hintPaint)
+                canvas.drawText("এখানে সই করুন", width / 2f, y - 10f * density, hintPaint)
             }
         }
         strokes.forEach { canvas.drawPath(it.path, it.paint) }

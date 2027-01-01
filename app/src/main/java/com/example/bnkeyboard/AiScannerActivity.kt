@@ -90,7 +90,6 @@ class AiScannerActivity : ComponentActivity() {
     private var busy = false
     private var locked = false
     private var detectedBox: FloatArray? = null      // smoothed, in display space (0..1)
-    private var detectedRotation = 90
     private var ratio = AspectRatio.RATIO_4_3
     private var frameAspect = 3f / 4f   // upright live frame, width / height (portrait)
 
@@ -236,7 +235,6 @@ class AiScannerActivity : ComponentActivity() {
 
     private fun onDetected(box: FloatArray, rot: Int) {
         if (raw != null || result != null || !autoMode || !cropOn) return
-        detectedRotation = rot
         val prev = detectedBox
         // Still page = edges barely moved since the last frame
         val moved = prev == null || (0 until 4).any { abs(box[it] - prev[it]) > 0.012f }
@@ -633,8 +631,8 @@ class AiScannerActivity : ComponentActivity() {
         val (title, sub) = when {
             !cropOn -> "Full frame" to "Crop is off, the whole page will be used"
             !autoMode -> "Manual crop" to "Drag the corners to fit the page"
-            locked -> "Edges found" to (if (autoShot) "Hold still, photo will be taken" else "Tap Next to capture")
-            else -> "Detecting edges..." to "Hold steady"
+            locked -> "কিনারা পাওয়া গেছে" to (if (autoShot) "স্থির রাখুন, ছবি তোলা হবে" else "ছবি তুলতে পরে চাপুন")
+            else -> "কিনারা খোঁজা হচ্ছে..." to "স্থির রাখুন"
         }
         pillTitle.text = title
         pillSub.text = sub
@@ -642,23 +640,23 @@ class AiScannerActivity : ComponentActivity() {
 
     private fun renderStrip() {
         stripRow.removeAllViews()
-        stripRow.addView(stripItem("⚡", "Flash", flashOn) {
+        stripRow.addView(stripItem("⚡", "ফ্ল্যাশ", flashOn) {
             flashOn = !flashOn
             camera?.cameraControl?.enableTorch(flashOn)
             renderStrip()
         })
-        stripRow.addView(stripItem("🤖", if (autoMode) "Auto" else "Manual", autoMode) {
+        stripRow.addView(stripItem("🤖", if (autoMode) "অটো" else "ম্যানুয়াল", autoMode) {
             autoMode = !autoMode
             locked = false
             renderStrip()
             updatePill()
         })
-        stripRow.addView(stripItem("✂", "Crop", cropOn) { toggleCrop() })
-        stripRow.addView(stripItem("📖", "Book", bookMode) {
+        stripRow.addView(stripItem("✂", "ক্রপ", cropOn) { toggleCrop() })
+        stripRow.addView(stripItem("📖", "বই", bookMode) {
             bookMode = !bookMode
             renderStrip()
         })
-        stripRow.addView(stripItem("⏱", "Auto Shot", autoShot) {
+        stripRow.addView(stripItem("⏱", "অটো শট", autoShot) {
             autoShot = !autoShot
             stableSince = 0L
             renderStrip()
@@ -668,7 +666,7 @@ class AiScannerActivity : ComponentActivity() {
             View(this).apply { setBackgroundColor(Theme.BORDER) },
             LinearLayout.LayoutParams(dp(1), dp(30)).apply { setMargins(dp(6), dp(6), dp(6), 0) }
         )
-        val filters = listOf("◻" to "Original", "🎨" to "Magic Color", "◐" to "B&W")
+        val filters = listOf("◻" to "আসল", "🎨" to "ম্যাজিক রং", "◐" to "সাদা-কালো")
         filters.forEachIndexed { i, (icon, name) ->
             stripRow.addView(stripItem(icon, name, filter == i) { setFilter(i) })
         }
@@ -733,8 +731,8 @@ class AiScannerActivity : ComponentActivity() {
             }
         }
 
-        pillTitle = label("Detecting edges...", 14f, Theme.TEXT, bold = true).apply { gravity = Gravity.CENTER }
-        pillSub = label("Hold steady", 12f, Theme.MUTED).apply { gravity = Gravity.CENTER }
+        pillTitle = label("কিনারা খোঁজা হচ্ছে...", 14f, Theme.TEXT, bold = true).apply { gravity = Gravity.CENTER }
+        pillSub = label("স্থির রাখুন", 12f, Theme.MUTED).apply { gravity = Gravity.CENTER }
         pill = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -774,7 +772,7 @@ class AiScannerActivity : ComponentActivity() {
         }
 
         retakeBtn = TextView(this).apply {
-            text = "Retake"
+            text = "আবার"
             textSize = 15f
             gravity = Gravity.CENTER
             setTextColor(Theme.TEXT)
@@ -794,7 +792,7 @@ class AiScannerActivity : ComponentActivity() {
             setOnClickListener { onNext() }
         }
         resetBtn = TextView(this).apply {
-            text = "↺ Auto"
+            text = "↺ স্বয়ংক্রিয়"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Theme.TEXT)

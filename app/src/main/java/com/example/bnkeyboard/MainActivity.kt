@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,17 +18,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanner
-import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
-import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 import java.util.Locale
 
 // SignDoc home: search, quick actions, filters, recent documents and bottom navigation
 class MainActivity : Activity() {
 
-    private val scanRequest = 4001
+    private val importRequest = 4001
     private val storageRequest = 5001
     private lateinit var scroll: ScrollView
     private lateinit var chipRow: LinearLayout
@@ -39,8 +34,8 @@ class MainActivity : Activity() {
 
     private val chips: List<Pair<String?, String>> = listOf(
         null to "All Docs",
-        "scanned" to "Scanned",
-        "signed" to "Signed",
+        "scanned" to "স্ক্যান করা",
+        "signed" to "সই করা",
         "pdf" to "PDFs",
         "recent" to "Recent"
     )
@@ -68,7 +63,7 @@ class MainActivity : Activity() {
             addView(chipRow)
         }, blockLp(dp(42)).apply { topMargin = dp(16) })
 
-        content.addView(label("Recent Documents", 17f, Theme.TEXT, bold = true).apply {
+        content.addView(label("সাম্প্রতিক নথি", 17f, Theme.TEXT, bold = true).apply {
             setPadding(dp(3), dp(16), 0, dp(6))
         })
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -136,9 +131,9 @@ class MainActivity : Activity() {
     }
 
     private fun quickRow(): LinearLayout = row().apply {
-        addView(quickCard("📷", "Scan Document", Theme.TEAL, false) { startScan() }, cellLp(1f))
-        addView(quickCard("✍", "Sign PDF", Theme.GOLD, true) { openEditor() }, cellLp(1f))
-        addView(quickCard("📂", "Import File", Theme.AMBER, false) { openEditor() }, cellLp(1f))
+        addView(quickCard("📷", "নথি স্ক্যান", Theme.TEAL, false) { startScan() }, cellLp(1f))
+        addView(quickCard("✍", "PDF সই", Theme.GOLD, true) { openEditor() }, cellLp(1f))
+        addView(quickCard("📂", "ফাইল আনুন", Theme.AMBER, false) { pickImportFile() }, cellLp(1f))
     }
 
     private fun renderChips() {
@@ -160,7 +155,7 @@ class MainActivity : Activity() {
         listBox.removeAllViews()
         val items = Recents.list(this, filterKind, query)
         if (items.isEmpty()) {
-            listBox.addView(label("No documents found", 13f, Theme.MUTED).apply {
+            listBox.addView(label("কোনো নথি পাওয়া যায়নি", 13f, Theme.MUTED).apply {
                 setPadding(dp(4), dp(12), dp(4), dp(12))
             })
             return
@@ -168,13 +163,11 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         items.forEach { item ->
             val badge: Pair<String, Int>? = when {
-                item.isSigned -> "Signed" to Theme.GOLD
-                item.isScanned -> "Scanned" to Theme.BLUE
+                item.isSigned -> "সই করা" to Theme.GOLD
+                item.isScanned -> "স্ক্যান করা" to Theme.BLUE
                 else -> null
             }
-            val relative = DateUtils.getRelativeTimeSpanString(
-                item.time, now, DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE
-            ).toString()
+            val relative = relativeBn(item.time, now)
             val meta = "${formatSize(item.size)} • $relative"
             listBox.addView(
                 docRow(item.name, meta, badge?.first, badge?.second ?: 0, if (item.isPdf) "📄" else "🖼") {
@@ -186,17 +179,31 @@ class MainActivity : Activity() {
     }
 
     private fun formatSize(bytes: Long): String =
-        if (bytes >= 1_000_000) String.format(Locale.ENGLISH, "%.2f MB", bytes / 1_000_000.0)
-        else String.format(Locale.ENGLISH, "%d KB", bytes / 1000)
+        if (bytes >= 1_000_000) bnDigits(String.format(Locale.ENGLISH, "%.1f", bytes / 1_000_000.0)) + " এমবি"
+        else bnDigits((bytes / 1000).toString()) + " কেবি"
+
+    private fun bnDigits(s: String): String =
+        s.map { if (it in '0'..'9') "০১২৩৪৫৬৭৮৯"[it - '0'] else it }.joinToString("")
+
+    // "এইমাত্র", "৫ মিনিট আগে", "২ ঘণ্টা আগে", "৩ দিন আগে"
+    private fun relativeBn(time: Long, now: Long): String {
+        val mins = ((now - time) / 60_000L).coerceAtLeast(0L)
+        return when {
+            mins < 1 -> "এইমাত্র"
+            mins < 60 -> bnDigits(mins.toString()) + " মিনিট আগে"
+            mins < 1440 -> bnDigits((mins / 60).toString()) + " ঘণ্টা আগে"
+            else -> bnDigits((mins / 1440).toString()) + " দিন আগে"
+        }
+    }
 
     private fun bottomBar(): LinearLayout = row().apply {
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(Theme.SURFACE)
         setPadding(dp(6), dp(6), dp(6), dp(6))
-        addView(navItem("🏠", "Home") { scroll.smoothScrollTo(0, 0) }, cellLp(1f))
-        addView(navItem("🗂", "Documents") { scroll.smoothScrollTo(0, listBox.top) }, cellLp(1f))
+        addView(navItem("🏠", "হোম") { scroll.smoothScrollTo(0, 0) }, cellLp(1f))
+        addView(navItem("🗂", "নথি") { scroll.smoothScrollTo(0, listBox.top) }, cellLp(1f))
         addView(scanButton { startScan() }, cellLp(1.2f))
-        addView(navItem("⚙", "Settings") { settingsDialog() }, cellLp(1f))
+        addView(navItem("⚙", "সেটিংস") { settingsDialog() }, cellLp(1f))
     }
 
     private fun settingsDialog() {
@@ -207,14 +214,14 @@ class MainActivity : Activity() {
             if (Theme.light) "কালো থিম ব্যবহার করুন" else "সাদা থিম ব্যবহার করুন"
         )
         AlertDialog.Builder(this)
-            .setTitle("Settings")
+            .setTitle("সেটিংস")
             .setItems(options) { _, which ->
                 when (which) {
                     0 -> startFloating()
                     1 -> stopService(Intent(this, FloatingSignService::class.java))
                     2 -> {
                         UpdateWorker.checkNow(this)
-                        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(this, "আপডেট দেখা হচ্ছে…", Toast.LENGTH_SHORT).show()
                     }
                     3 -> {
                         Theme.setLight(this, !Theme.light)
@@ -252,24 +259,24 @@ class MainActivity : Activity() {
         startActivity(Intent(this, AiScannerActivity::class.java))
     }
 
+    // Opens the system file picker; the picked PDF or image goes to the editor
+    private fun pickImportFile() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/jpeg", "image/png"))
+        }, importRequest)
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != scanRequest || resultCode != RESULT_OK || data == null) return
-        val pdfUri = GmsDocumentScanningResult.fromActivityResultIntent(data)?.pdf?.uri ?: return
-        try {
-            // Copy the scanned PDF into our cache so the editor can open it through FileProvider
-            val out = File(cacheDir, "scan/scan_${System.currentTimeMillis()}.pdf")
-            out.parentFile?.mkdirs()
-            contentResolver.openInputStream(pdfUri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
-            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
-            startActivity(Intent(this, SignEditorActivity::class.java).apply {
-                action = Intent.ACTION_VIEW
-                setDataAndType(uri, "application/pdf")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            })
-        } catch (e: Exception) {
-            Toast.makeText(this, "Scanned document could not be opened", Toast.LENGTH_SHORT).show()
-        }
+        if (requestCode != importRequest || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        startActivity(Intent(this, SignEditorActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            setData(uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
