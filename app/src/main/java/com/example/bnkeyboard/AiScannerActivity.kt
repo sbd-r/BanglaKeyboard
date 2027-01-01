@@ -43,8 +43,10 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 // AI document scanner: full-screen camera, live edge detection with draggable corners,
 // auto-crop on capture, and Original / Magic Color / B&W filters.
@@ -96,6 +98,11 @@ class AiScannerActivity : ComponentActivity() {
     private var raw: Bitmap? = null
     private var rawCorners: List<PointF>? = null
     private var result: Bitmap? = null
+    private lateinit var cropView: CropReviewView
+
+    // Auto shot: takes the photo once the page has stayed still for about a second
+    private var autoShot = true
+    private var stableSince = 0L
 
     private val permissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -118,7 +125,7 @@ class AiScannerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (result != null) return   // review state keeps the still image, camera stays off
+        if (raw != null) return   // review state keeps the photo, camera stays off
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
@@ -222,12 +229,18 @@ class AiScannerActivity : ComponentActivity() {
     }
 
     private fun onDetected(box: FloatArray, rot: Int) {
-        if (result != null || !autoMode || !cropOn) return
+        if (raw != null || result != null || !autoMode || !cropOn) return
         detectedRotation = rot
         val prev = detectedBox
+        // Still page = edges barely moved since the last frame
+        val moved = prev == null || (0 until 4).any { abs(box[it] - prev[it]) > 0.012f }
+        if (moved) stableSince = System.currentTimeMillis()
         detectedBox = if (prev == null) box else FloatArray(4) { i -> prev[i] + (box[i] - prev[i]) * 0.4f }
         locked = true
         applyDetectedToOverlay()
+        if (autoShot && !busy && System.currentTimeMillis() - stableSince >= 1000L) {
+            capture()
+        }
         updatePill()
     }
 
@@ -266,7 +279,11 @@ class AiScannerActivity : ComponentActivity() {
 
     private fun onNext() {
         if (busy) return
-        if (result != null) openEditor() else capture()
+        when {
+            result != null -> openEditor()
+            raw != null -> applyCrop()     // photo taken: apply the corners the user set
+            else -> capture()
+        }
     }
 
     private fun capture() {
@@ -308,8 +325,7 @@ class AiScannerActivity : ComponentActivity() {
                         ((it.y - m.offY) / m.imgH).coerceIn(0f, 1f)
                     )
                 }
-                val processed = applyFilter(cropBox(upright, normalized), filter)
-                mainHandler.post { showReview(upright, normalized, processed) }
+                mainHandler.post { showReview(upright, normalized) }
             }
 
             override fun onError(exception: ImageCaptureException) {
@@ -324,10 +340,11 @@ class AiScannerActivity : ComponentActivity() {
         Toast.makeText(this, "ছবি তোলা যায়নি, আবার চেষ্টা করুন", Toast.LENGTH_SHORT).show()
     }
 
-    private fun showReview(upright: Bitmap, corners: List<PointF>, processed: Bitmap) {
+    // Photo taken: show it with draggable corners so the user can fix the page edges
+    private fun showReview(upright: Bitmap, corners: List<PointF>) {
         raw = upright
         rawCorners = corners
-        result = processed
+        result = null
         busy = false
         locked = false
         provider?.unbindAll()   // free the camera while reviewing
@@ -337,22 +354,50 @@ class AiScannerActivity : ComponentActivity() {
         overlay.visibility = View.GONE
         stripScroll.visibility = View.GONE
         pill.visibility = View.GONE
-        reviewView.setImageBitmap(processed)
+        reviewView.visibility = View.GONE
+        cropView.setImage(upright, corners)
+        cropView.visibility = View.VISIBLE
+        setNextBusy(false)
+    }
+
+    // Applies the corners: perspective fix, then the chosen filter
+    private fun applyCrop() {
+        val src = raw ?: return
+        val corners = cropView.corners()
+        rawCorners = corners
+        busy = true
+        setNextBusy(true)
+        val f = filter
+        captureExec.execute {
+            val out = applyFilter(warpToRect(src, corners), f)
+            mainHandler.post { showResult(out) }
+        }
+    }
+
+    private fun showResult(out: Bitmap) {
+        result = out
+        busy = false
+        cropView.visibility = View.GONE
+        reviewView.setImageBitmap(out)
         reviewView.visibility = View.VISIBLE
+        stripScroll.visibility = View.VISIBLE
+        renderStrip()
         setNextBusy(false)
     }
 
     // Retake: back to the live view with the default crop. Also used as Cancel in review.
     private fun retake() {
-        val wasReview = result != null
+        val wasReview = result != null || raw != null
         result = null
         raw = null
         rawCorners = null
         busy = false
         locked = false
         detectedBox = null
+        stableSince = 0L
         autoMode = true
 
+        cropView.visibility = View.GONE
         reviewView.setImageBitmap(null)
         reviewView.visibility = View.GONE
         previewView.visibility = View.VISIBLE
@@ -380,7 +425,7 @@ class AiScannerActivity : ComponentActivity() {
         setNextBusy(true)
         val f = filter
         captureExec.execute {
-            val out = applyFilter(cropBox(src, corners), f)
+            val out = applyFilter(warpToRect(src, corners), f)
             mainHandler.post {
                 result = out
                 reviewView.setImageBitmap(out)
@@ -421,7 +466,7 @@ class AiScannerActivity : ComponentActivity() {
     }
 
     private fun onBack() {
-        if (result != null) {
+        if (result != null || raw != null) {
             retake()
         } else {
             setResult(RESULT_CANCELED)
@@ -445,18 +490,74 @@ class AiScannerActivity : ComponentActivity() {
         return out
     }
 
-    // Crops to the bounding box of the four corners (0..1). Falls back to the full frame if too small.
-    private fun cropBox(src: Bitmap, corners: List<PointF>): Bitmap {
-        val minX = corners.minOf { it.x }
-        val maxX = corners.maxOf { it.x }
-        val minY = corners.minOf { it.y }
-        val maxY = corners.maxOf { it.y }
-        if (maxX - minX < 0.1f || maxY - minY < 0.1f) return src
-        val left = (minX * src.width).toInt().coerceIn(0, src.width - 1)
-        val top = (minY * src.height).toInt().coerceIn(0, src.height - 1)
-        val right = (maxX * src.width).toInt().coerceIn(left + 1, src.width)
-        val bottom = (maxY * src.height).toInt().coerceIn(top + 1, src.height)
-        return Bitmap.createBitmap(src, left, top, right - left, bottom - top)
+    // Perspective fix: maps the four corners (TL, TR, BR, BL, 0..1) onto an upright rectangle,
+    // so a tilted page comes out flat. Falls back to the full photo if the corners are too small.
+    private fun warpToRect(src: Bitmap, corners: List<PointF>): Bitmap {
+        val sw = src.width
+        val sh = src.height
+        val q = corners.map { PointF(it.x * sw, it.y * sh) }
+        val w0 = max(dist(q[0], q[1]), dist(q[3], q[2]))
+        val h0 = max(dist(q[0], q[3]), dist(q[1], q[2]))
+        if (w0 < 20f || h0 < 20f) return src
+        val k = min(1f, MAX_SIDE / max(w0, h0))
+        val ow = max(2, (w0 * k).roundToInt())
+        val oh = max(2, (h0 * k).roundToInt())
+
+        // Homography from output rectangle to the source quad
+        val hm = homography(
+            floatArrayOf(0f, 0f, ow.toFloat(), 0f, ow.toFloat(), oh.toFloat(), 0f, oh.toFloat()), q
+        )
+        val srcPx = IntArray(sw * sh)
+        src.getPixels(srcPx, 0, sw, 0, 0, sw, sh)
+        val out = IntArray(ow * oh)
+        for (y in 0 until oh) {
+            for (x in 0 until ow) {
+                val fx = x + 0.5f
+                val fy = y + 0.5f
+                val d = hm[6] * fx + hm[7] * fy + 1f
+                val u = (hm[0] * fx + hm[1] * fy + hm[2]) / d
+                val v = (hm[3] * fx + hm[4] * fy + hm[5]) / d
+                val ix = u.toInt()
+                val iy = v.toInt()
+                out[y * ow + x] = if (ix in 0 until sw && iy in 0 until sh) srcPx[iy * sw + ix] else 0
+            }
+        }
+        val bmp = Bitmap.createBitmap(ow, oh, Bitmap.Config.ARGB_8888)
+        bmp.setPixels(out, 0, ow, 0, 0, ow, oh)
+        return bmp
+    }
+
+    private fun dist(a: PointF, b: PointF): Float =
+        Math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+
+    // Solves for the 3x3 homography (h33 = 1) that sends the four points in dst onto the four points in quad
+    private fun homography(dst: FloatArray, quad: List<PointF>): FloatArray {
+        val a = Array(8) { DoubleArray(9) }
+        for (i in 0 until 4) {
+            val x = dst[2 * i].toDouble()
+            val y = dst[2 * i + 1].toDouble()
+            val u = quad[i].x.toDouble()
+            val v = quad[i].y.toDouble()
+            a[2 * i] = doubleArrayOf(x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y, u)
+            a[2 * i + 1] = doubleArrayOf(0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y, v)
+        }
+        // Gaussian elimination with partial pivoting
+        for (col in 0 until 8) {
+            var piv = col
+            for (r in col + 1 until 8) if (abs(a[r][col]) > abs(a[piv][col])) piv = r
+            val tmp = a[col]
+            a[col] = a[piv]
+            a[piv] = tmp
+            val p = a[col][col]
+            if (abs(p) < 1e-12) return floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f)
+            for (c in col..8) a[col][c] /= p
+            for (r in 0 until 8) {
+                if (r == col) continue
+                val f = a[r][col]
+                if (f != 0.0) for (c in col..8) a[r][c] -= f * a[col][c]
+            }
+        }
+        return FloatArray(8) { a[it][8].toFloat() }
     }
 
     private fun applyFilter(src: Bitmap, f: Int): Bitmap {
@@ -507,7 +608,7 @@ class AiScannerActivity : ComponentActivity() {
         val (title, sub) = when {
             !cropOn -> "Full frame" to "Crop is off, the whole page will be used"
             !autoMode -> "Manual crop" to "Drag the corners to fit the page"
-            locked -> "Edges found" to "Tap Next to capture"
+            locked -> "Edges found" to (if (autoShot) "Hold still, photo will be taken" else "Tap Next to capture")
             else -> "Detecting edges..." to "Hold steady"
         }
         pillTitle.text = title
@@ -528,6 +629,12 @@ class AiScannerActivity : ComponentActivity() {
             updatePill()
         })
         stripRow.addView(stripItem("✂", "Crop", cropOn) { toggleCrop() })
+        stripRow.addView(stripItem("⏱", "Auto Shot", autoShot) {
+            autoShot = !autoShot
+            stableSince = 0L
+            renderStrip()
+            updatePill()
+        })
         stripRow.addView(
             View(this).apply { setBackgroundColor(Theme.BORDER) },
             LinearLayout.LayoutParams(dp(1), dp(30)).apply { setMargins(dp(6), dp(6), dp(6), 0) }
@@ -581,6 +688,7 @@ class AiScannerActivity : ComponentActivity() {
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
         }
+        cropView = CropReviewView(this).apply { visibility = View.GONE }
         reviewView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Theme.BG)
@@ -674,6 +782,7 @@ class AiScannerActivity : ComponentActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Theme.BG) }
         root.addView(previewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(reviewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(cropView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(topBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         root.addView(
