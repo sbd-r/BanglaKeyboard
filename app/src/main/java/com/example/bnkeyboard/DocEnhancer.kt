@@ -9,15 +9,20 @@ import kotlin.math.roundToInt
 // Auto enhance for scanned pages. For each colour channel it:
 //  1. estimates the paper colour and shadow from a small, heavily smoothed background map,
 //     and divides the page by it, so the paper turns white and uneven light is removed
-//  2. darkens the mid-tones so faint ink becomes darker
-//  3. sharpens the strokes so blurry text looks crisper
+//  2. sets a black point from the darkest ink, so text reaches full black and grey haze goes away
+//  3. darkens the mid-tones a little, so faint ink reads darker
+//  4. sharpens the strokes with a small unsharp mask, so blurry edges look crisper
 // binarize = true gives black text on white (the B&W filter).
 object DocEnhancer {
 
-    private const val SMALL = 4           // background map is 1/4 of the page size
-    private const val BG_RADIUS = 6       // in small-map pixels; must be wider than a stroke
-    private const val SHARPEN = 0.6f
-    private val GAMMA = IntArray(256) { i -> Math.round(255.0 * Math.pow(i / 255.0, 1.4)).toInt() }
+    private const val SMALL = 4            // background map is 1/4 of the page size
+    private const val BG_RADIUS = 6        // in small-map pixels; wider than a stroke
+    private const val INK_SHARE = 0.005    // the darkest 0.5% of pixels are treated as full ink
+    private const val MAX_BLACK_POINT = 200
+    private const val GAMMA_POWER = 1.35
+    private const val SHARPEN_COLOR = 0.6f
+    private const val SHARPEN_BW = 0.9f   // B&W text benefits from more edge contrast
+    private val GAMMA = IntArray(256) { i -> Math.round(255.0 * Math.pow(i / 255.0, GAMMA_POWER)).toInt() }
 
     fun enhance(src: Bitmap, binarize: Boolean): Bitmap {
         val w = src.width
@@ -25,15 +30,15 @@ object DocEnhancer {
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
 
-        val r = processChannel(IntArray(w * h) { (px[it] shr 16) and 0xFF }, w, h)
-        val g = processChannel(IntArray(w * h) { (px[it] shr 8) and 0xFF }, w, h)
-        val b = processChannel(IntArray(w * h) { px[it] and 0xFF }, w, h)
+        val r = processChannel(IntArray(w * h) { (px[it] shr 16) and 0xFF }, w, h, binarize)
+        val g = processChannel(IntArray(w * h) { (px[it] shr 8) and 0xFF }, w, h, binarize)
+        val b = processChannel(IntArray(w * h) { px[it] and 0xFF }, w, h, binarize)
 
         val out = IntArray(w * h)
         for (i in out.indices) {
             if (binarize) {
                 val lum = 0.3 * r[i] + 0.59 * g[i] + 0.11 * b[i]
-                val v = if (lum > 185) 255 else 0
+                val v = if (lum > 190) 255 else 0
                 out[i] = Color.rgb(v, v, v)
             } else {
                 out[i] = Color.rgb(r[i], g[i], b[i])
@@ -44,8 +49,8 @@ object DocEnhancer {
         return bmp
     }
 
-    // One colour channel: background removal, mid-tone darkening, then sharpening
-    private fun processChannel(ch: IntArray, w: Int, h: Int): IntArray {
+    // One colour channel: background removal, black point, mid-tones, then sharpening
+    private fun processChannel(ch: IntArray, w: Int, h: Int, binarize: Boolean): IntArray {
         val sw = max(1, w / SMALL)
         val sh = max(1, h / SMALL)
         val small = IntArray(sw * sh) { i ->
@@ -70,15 +75,35 @@ object DocEnhancer {
                 val top = bg[y0 * sw + x0] * (1 - tx) + bg[y0 * sw + x1] * tx
                 val bottom = bg[y1 * sw + x0] * (1 - tx) + bg[y1 * sw + x1] * tx
                 val paper = max(1f, top * (1 - ty) + bottom * ty)
-                val v = (ch[y * w + x] * 255f / paper).roundToInt().coerceIn(0, 255)
-                norm[y * w + x] = GAMMA[v]
+                norm[y * w + x] = (ch[y * w + x] * 255f / paper).roundToInt().coerceIn(0, 255)
             }
         }
 
+        // Black point: the darkest few pixels become full black, so the ink stops looking grey
+        val hist = IntArray(256)
+        for (v in norm) hist[v]++
+        val target = norm.size * INK_SHARE
+        var acc = 0
+        var black = 0
+        for (i in 0..255) {
+            acc += hist[i]
+            if (acc >= target) {
+                black = i
+                break
+            }
+        }
+        black = min(black, MAX_BLACK_POINT)
+        val range = 255 - black
+        for (i in norm.indices) {
+            val stretched = ((norm[i] - black).coerceAtLeast(0) * 255) / range
+            norm[i] = GAMMA[stretched.coerceIn(0, 255)]
+        }
+
         // Unsharp mask: adds back the edge contrast that the blur softened
+        val amount = if (binarize) SHARPEN_BW else SHARPEN_COLOR
         val blur = boxBlur(norm, w, h, 1)
         return IntArray(w * h) { i ->
-            (norm[i] + (norm[i] - blur[i]) * SHARPEN).roundToInt().coerceIn(0, 255)
+            (norm[i] + (norm[i] - blur[i]) * amount).roundToInt().coerceIn(0, 255)
         }
     }
 
