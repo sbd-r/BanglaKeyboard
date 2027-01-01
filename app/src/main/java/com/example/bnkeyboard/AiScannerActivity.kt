@@ -560,35 +560,11 @@ class AiScannerActivity : ComponentActivity() {
         return FloatArray(8) { a[it][8].toFloat() }
     }
 
-    private fun applyFilter(src: Bitmap, f: Int): Bitmap {
-        if (f == FILTER_ORIGINAL) return src
-        val cm = if (f == FILTER_MAGIC) {
-            ColorMatrix().apply {
-                setSaturation(1.35f)
-                postConcat(contrastMatrix(1.12f, 6f))
-            }
-        } else {
-            ColorMatrix().apply {
-                setSaturation(0f)
-                postConcat(contrastMatrix(1.45f, 0f))
-            }
-        }
-        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(cm) }
-        Canvas(out).drawBitmap(src, 0f, 0f, paint)
-        return out
-    }
-
-    private fun contrastMatrix(c: Float, brightness: Float): ColorMatrix {
-        val t = (1f - c) * 128f + brightness
-        return ColorMatrix(
-            floatArrayOf(
-                c, 0f, 0f, 0f, t,
-                0f, c, 0f, 0f, t,
-                0f, 0f, c, 0f, t,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
+    // Magic Color and B&W run the auto enhance: paper whitened, faint ink darkened, strokes sharpened
+    private fun applyFilter(src: Bitmap, f: Int): Bitmap = when (f) {
+        FILTER_MAGIC -> DocEnhancer.enhance(src, binarize = false)
+        FILTER_BW -> DocEnhancer.enhance(src, binarize = true)
+        else -> src
     }
 
     // ---------- UI state ----------
