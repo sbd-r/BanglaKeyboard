@@ -567,23 +567,48 @@ class SignEditorActivity : Activity() {
         addView(pill("⬆\nExport", Theme.SURFACE_HI, sp = 11f) { chooseSaveFormat() }, cellLp(1f))
     }
 
-    // Reads the text of the current page (Latin script) and shows it, with copy and .txt save
+    // Asks for the language, then reads the current page
     private fun runOcr() {
         val bmp = doc.pageForOcr()
         if (bmp == null) {
             toast("এই পাতা পড়া যায়নি")
             return
         }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("লেখার ভাষা")
+            .setItems(arrayOf("বাংলা", "English")) { _, which ->
+                if (which == 0) runBengaliOcr(bmp) else runEnglishOcr(bmp)
+            }
+            .show()
+    }
+
+    // Bengali: Tesseract. The language file is downloaded once on first use.
+    private fun runBengaliOcr(bmp: Bitmap) {
+        toast("বাংলা লেখা খোঁজা হচ্ছে… প্রথমবার ভাষার ফাইল নামবে")
+        Thread {
+            try {
+                BengaliOcr.ensureModel(this)
+                val text = BengaliOcr.recognize(this, bmp)
+                runOnUiThread { showOcrResult(text, "bn") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("বাংলা লেখা পড়া যায়নি। ইন্টারনেট সংযোগ দেখুন") }
+            }
+        }.start()
+    }
+
+    // English: ML Kit, bundled with the app
+    private fun runEnglishOcr(bmp: Bitmap) {
         toast("লেখা খোঁজা হচ্ছে…")
         val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
             com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
         )
         recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
-            .addOnSuccessListener { visionText -> showOcrResult(visionText.text) }
+            .addOnSuccessListener { visionText -> showOcrResult(visionText.text, "en") }
             .addOnFailureListener { toast("লেখা খোঁজা যায়নি") }
     }
 
-    private fun showOcrResult(text: String) {
+    // Shows the recognised text. lang is "bn" or "en"; the third button translates to the other language.
+    private fun showOcrResult(text: String, lang: String) {
         if (text.isBlank()) {
             toast("এই পাতায় কোনো লেখা পাওয়া যায়নি")
             return
@@ -611,6 +636,57 @@ class SignEditorActivity : Activity() {
                 } catch (e: Exception) {
                     toast("সেভ করা যায়নি")
                 }
+            }
+            .setNegativeButton("অনুবাদ") { _, _ -> translateText(text, lang) }
+            .show()
+    }
+
+    // Translates on the phone: Bengali to English or English to Bengali
+    private fun translateText(text: String, from: String) {
+        if (text.isBlank()) {
+            toast("অনুবাদের জন্য লেখা নেই")
+            return
+        }
+        val to = if (from == "bn") "en" else "bn"
+        val options = com.google.mlkit.nl.translate.TranslatorOptions.Builder()
+            .setSourceLanguage(from)
+            .setTargetLanguage(to)
+            .build()
+        val translator = com.google.mlkit.nl.translate.Translation.getClient(options)
+        toast("অনুবাদ হচ্ছে… প্রথমবার ভাষার ফাইল নামবে")
+        translator.downloadModelIfNeeded(com.google.mlkit.common.model.DownloadConditions.Builder().build())
+            .addOnSuccessListener {
+                translator.translate(text)
+                    .addOnSuccessListener { out ->
+                        translator.close()
+                        showTranslation(out, to)
+                    }
+                    .addOnFailureListener {
+                        translator.close()
+                        toast("অনুবাদ করা যায়নি")
+                    }
+            }
+            .addOnFailureListener {
+                translator.close()
+                toast("ভাষার ফাইল নামানো যায়নি, ইন্টারনেট সংযোগ দেখুন")
+            }
+    }
+
+    private fun showTranslation(out: String, lang: String) {
+        val body = android.widget.TextView(this).apply {
+            this.text = out
+            setTextColor(Theme.TEXT)
+            textSize = 15f
+            setTextIsSelectable(true)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (lang == "bn") "বাংলা অনুবাদ" else "English translation")
+            .setView(android.widget.ScrollView(this).apply { addView(body) })
+            .setPositiveButton("কপি") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("translation", out))
+                toast("কপি হয়েছে")
             }
             .setNegativeButton("বন্ধ", null)
             .show()

@@ -57,6 +57,10 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     // On-device text recognition (Latin script). Bengali is not covered by this model.
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Bengali OCR engine (Tesseract). The Bengali language file is downloaded on the phone at first use.
+    implementation("com.rmtheis:tess-two:9.1.0")
+    // On-device translation between Bengali and English. Language files download once.
+    implementation("com.google.mlkit:translate:17.0.3")
 
     // AI document scanner: live camera preview, frame analysis and still capture
     implementation("androidx.activity:activity-ktx:1.8.2")
