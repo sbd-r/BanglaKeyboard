@@ -48,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          APK="$RUNNER_TEMP/swakkhor-v${{ github.run_number }}.apk"
+          APK="$RUNNER_TEMP/signdoc-v${{ github.run_number }}.apk"
           cp app/build/outputs/apk/release/*.apk "$APK"
           gh release create "v${{ github.run_number }}" "$APK" \
             --title "SignDoc v${{ github.run_number }}" \
