@@ -1,37 +1,61 @@
 package com.example.bnkeyboard
 
+import android.content.ContentUris
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
+import android.net.Uri
+import android.provider.MediaStore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Remembers the files the app scanned, signed or opened, for the dashboard list.
-// Kinds: "scanned", "signed", "pdf"
+// PDFs and images found on the phone through MediaStore, newest first.
+// On Android 13 and newer, PDFs from other apps are hidden from this list;
+// the file picker (📂) can still open them.
 object Recents {
-    private const val PREFS = "recents"
-    private const val KEY = "items"
-    private const val MAX = 30
+    private const val PDF = "application/pdf"
+    private val IMAGES = listOf("image/jpeg", "image/png")
 
-    data class Item(val name: String, val kind: String, val time: Long)
-
-    fun add(c: Context, name: String, kind: String) {
-        val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val old = JSONArray(prefs.getString(KEY, "[]"))
-        val out = JSONArray()
-        out.put(JSONObject().put("name", name).put("kind", kind).put("time", System.currentTimeMillis()))
-        for (i in 0 until minOf(old.length(), MAX - 1)) out.put(old.getJSONObject(i))
-        prefs.edit().putString(KEY, out.toString()).apply()
+    data class Item(val id: Long, val name: String, val mime: String, val time: Long) {
+        val isPdf: Boolean get() = mime == PDF
+        val isSigned: Boolean get() = name.startsWith("signdoc_")
+        val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), id)
     }
 
-    fun list(c: Context, kind: String?): List<Item> {
-        val arr = JSONArray(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "[]"))
-        val items = (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            Item(o.getString("name"), o.getString("kind"), o.getLong("time"))
+    // filter: null = all, "pdf", "image", "signed" (signed PDFs saved by this app)
+    fun list(c: Context, filter: String?): List<Item> {
+        val mimes: List<String> = when (filter) {
+            "pdf", "signed" -> listOf(PDF)
+            "image" -> IMAGES
+            else -> listOf(PDF) + IMAGES
         }
-        return items.filter { kind == null || it.kind == kind }
+        val selection = "${MediaStore.Files.FileColumns.MIME_TYPE} IN (" + mimes.joinToString(",") { "?" } + ")"
+        val items = mutableListOf<Item>()
+        try {
+            c.contentResolver.query(
+                MediaStore.Files.getContentUri("external"),
+                arrayOf(
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.MIME_TYPE,
+                    MediaStore.Files.FileColumns.DATE_MODIFIED
+                ),
+                selection,
+                mimes.toTypedArray(),
+                "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+            )?.use { cur ->
+                while (cur.moveToNext() && items.size < 80) {
+                    items += Item(
+                        cur.getLong(0),
+                        cur.getString(1) ?: "নথি",
+                        cur.getString(2) ?: "",
+                        cur.getLong(3) * 1000L
+                    )
+                }
+            }
+        } catch (e: SecurityException) {
+            // No storage permission yet: the list stays empty until it is granted
+        }
+        return items.filter { filter != "signed" || it.isSigned }
     }
 
     fun formatTime(t: Long): String = SimpleDateFormat("dd MMM, HH:mm", Locale.ENGLISH).format(Date(t))

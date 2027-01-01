@@ -24,10 +24,11 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import java.io.File
 
-// Home screen of SignDoc: main actions, filters, recent documents and bottom navigation
+// Home screen of SignDoc: main actions, filters, phone files and bottom navigation
 class MainActivity : Activity() {
 
     private val scanRequest = 4001
+    private val storageRequest = 5001
     private lateinit var scroll: ScrollView
     private lateinit var chipRow: LinearLayout
     private lateinit var recentBox: LinearLayout
@@ -35,9 +36,9 @@ class MainActivity : Activity() {
 
     private val filters: List<Pair<String?, String>> = listOf(
         null to "সব",
-        "scanned" to "স্ক্যান",
-        "signed" to "সই করা",
-        "pdf" to "PDF"
+        "pdf" to "PDF",
+        "image" to "ছবি",
+        "signed" to "সই করা"
     )
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +57,7 @@ class MainActivity : Activity() {
             addView(chipRow)
         }, blockLp(dp(46)).apply { topMargin = dp(18) })
 
-        content.addView(label("সাম্প্রতিক নথি", 17f, Theme.TEXT, bold = true).apply {
+        content.addView(label("ফোনের নথি", 17f, Theme.TEXT, bold = true).apply {
             setPadding(dp(3), dp(18), 0, dp(8))
         })
         recentBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -72,6 +73,7 @@ class MainActivity : Activity() {
         }
         setContentView(page)
 
+        requestStorageIfNeeded()
         renderRecents()
         UpdateWorker.schedule(this)
         requestNotificationPermissionIfNeeded()
@@ -140,7 +142,7 @@ class MainActivity : Activity() {
         recentBox.removeAllViews()
         val items = Recents.list(this, filterKind)
         if (items.isEmpty()) {
-            recentBox.addView(label("এখনো কোনো নথি নেই। স্ক্যান করুন বা PDF খুলুন।", 13f, Theme.MUTED).apply {
+            recentBox.addView(label("এখানে কোনো নথি পাওয়া যায়নি। স্ক্যান করুন বা 📂 দিয়ে ফাইল খুলুন।", 13f, Theme.MUTED).apply {
                 setPadding(dp(4), dp(10), dp(4), dp(10))
             })
         } else {
@@ -157,25 +159,21 @@ class MainActivity : Activity() {
         gravity = Gravity.CENTER_VERTICAL
         background = roundBg(Theme.SURFACE, 16)
         setPadding(dp(12), dp(10), dp(12), dp(10))
-        addView(label(iconFor(item.kind), 22f, Theme.TEXT),
+        setOnClickListener { openItem(item) }
+        isClickable = true
+        addView(label(if (item.isPdf) "📄" else "🖼", 22f, Theme.TEXT),
             LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT))
         val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         text.addView(label(item.name, 15f, Theme.TEXT, bold = true))
-        text.addView(label("${kindLabel(item.kind)} • ${Recents.formatTime(item.time)}", 12f, Theme.MUTED))
+        text.addView(label("${kindLabel(item)} • ${Recents.formatTime(item.time)}", 12f, Theme.MUTED))
         addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(label("›", 20f, Theme.MUTED))
     }
 
-    private fun iconFor(kind: String): String = when (kind) {
-        "scanned" -> "📷"
-        "signed" -> "✍"
-        else -> "📄"
-    }
-
-    private fun kindLabel(kind: String): String = when (kind) {
-        "scanned" -> "স্ক্যান"
-        "signed" -> "সই করা"
-        else -> "PDF"
+    private fun kindLabel(item: Recents.Item): String = when {
+        item.isSigned -> "সই করা"
+        item.isPdf -> "PDF"
+        else -> "ছবি"
     }
 
     private fun settingsCard(): LinearLayout = card().apply {
@@ -225,6 +223,24 @@ class MainActivity : Activity() {
         startActivity(Intent(this, SignEditorActivity::class.java))
     }
 
+    // Opens a phone file in the editor
+    private fun openItem(item: Recents.Item) {
+        startActivity(Intent(this, SignEditorActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            setDataAndType(item.uri, item.mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        })
+    }
+
+    // Lists the phone's PDFs and images once the storage permission is granted
+    private fun requestStorageIfNeeded() {
+        val perm = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
+                   else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(perm), storageRequest)
+        }
+    }
+
     // Opens the ML Kit scanner; its result comes back in onActivityResult
     private fun startScan() {
         val options = GmsDocumentScannerOptions.Builder()
@@ -252,7 +268,6 @@ class MainActivity : Activity() {
             val out = File(cacheDir, "scan/scan_${System.currentTimeMillis()}.pdf")
             out.parentFile?.mkdirs()
             contentResolver.openInputStream(pdfUri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
-            Recents.add(this, "স্ক্যান করা নথি", "scanned")
             val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", out)
             startActivity(Intent(this, SignEditorActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
@@ -262,6 +277,11 @@ class MainActivity : Activity() {
         } catch (e: Exception) {
             Toast.makeText(this, "স্ক্যান করা নথি খোলা যায়নি", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == storageRequest) renderRecents()
     }
 
     // Lets update notifications show on Android 13 and newer
