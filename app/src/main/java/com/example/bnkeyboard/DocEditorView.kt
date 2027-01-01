@@ -630,6 +630,13 @@ class DocEditorView(context: Context) : View(context) {
         return true
     }
 
+    // The current page without signatures, for text recognition
+    fun pageForOcr(): Bitmap? {
+        val src = source ?: return null
+        if (pageIndex !in 0 until src.count) return null
+        return src.render(pageIndex, 1600)
+    }
+
     // One page with its signatures drawn at the requested width, cropped if a crop is set
     fun exportPage(index: Int, targetW: Int): Bitmap? {
         val src = source ?: return null

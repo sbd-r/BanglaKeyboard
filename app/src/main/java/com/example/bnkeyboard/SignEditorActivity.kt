@@ -563,7 +563,57 @@ class SignEditorActivity : Activity() {
         addView(pill("✍\nSign", Theme.ACCENT, sp = 11f) { openStudio() }, cellLp(1f))
         addView(pill("🖊\nDraw", Theme.SURFACE_HI, sp = 11f) { openStudio() }, cellLp(1f))
         addView(pill("🖍\nHighlight", Theme.SURFACE_HI, sp = 11f) { placeHighlight() }, cellLp(1f))
+        addView(pill("🔤\nOCR", Theme.SURFACE_HI, sp = 11f) { runOcr() }, cellLp(1f))
         addView(pill("⬆\nExport", Theme.SURFACE_HI, sp = 11f) { chooseSaveFormat() }, cellLp(1f))
+    }
+
+    // Reads the text of the current page (Latin script) and shows it, with copy and .txt save
+    private fun runOcr() {
+        val bmp = doc.pageForOcr()
+        if (bmp == null) {
+            toast("এই পাতা পড়া যায়নি")
+            return
+        }
+        toast("লেখা খোঁজা হচ্ছে…")
+        val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
+            com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+        )
+        recognizer.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
+            .addOnSuccessListener { visionText -> showOcrResult(visionText.text) }
+            .addOnFailureListener { toast("লেখা খোঁজা যায়নি") }
+    }
+
+    private fun showOcrResult(text: String) {
+        if (text.isBlank()) {
+            toast("এই পাতায় কোনো লেখা পাওয়া যায়নি")
+            return
+        }
+        val body = android.widget.TextView(this).apply {
+            this.text = text
+            setTextColor(Theme.TEXT)
+            textSize = 14f
+            setTextIsSelectable(true)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("পাওয়া লেখা")
+            .setView(android.widget.ScrollView(this).apply { addView(body) })
+            .setPositiveButton("কপি") { _, _ ->
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("ocr", text))
+                toast("কপি হয়েছে")
+            }
+            .setNeutralButton("TXT সেভ") { _, _ ->
+                try {
+                    val name = "signdoc_ocr_${System.currentTimeMillis()}.txt"
+                    val path = writeToDownloads(name, "text/plain") { it.write(text.toByteArray()) }
+                    toast("সেভ হয়েছে: $path")
+                } catch (e: Exception) {
+                    toast("সেভ করা যায়নি")
+                }
+            }
+            .setNegativeButton("বন্ধ", null)
+            .show()
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

@@ -99,6 +99,12 @@ class AiScannerActivity : ComponentActivity() {
     private var rawCorners: List<PointF>? = null
     private var result: Bitmap? = null
     private lateinit var cropView: CropReviewView
+    private lateinit var resetBtn: TextView
+    private lateinit var shutterFlash: View
+    private var autoCorners: List<PointF>? = null
+
+    // Book mode: the photo is a two-page spread, cut at the spine into two pages
+    private var bookMode = false
 
     // Auto shot: takes the photo once the page has stayed still for about a second
     private var autoShot = true
@@ -291,6 +297,7 @@ class AiScannerActivity : ComponentActivity() {
         val vw = previewView.width.toFloat()
         val vh = previewView.height.toFloat()
         if (vw == 0f || vh == 0f) return
+        flashShutter()
 
         // Read the corners and frame shape on the UI thread, before the work moves to the capture thread
         val viewCorners = if (cropOn) {
@@ -356,6 +363,8 @@ class AiScannerActivity : ComponentActivity() {
         pill.visibility = View.GONE
         reviewView.visibility = View.GONE
         cropView.setImage(upright, corners)
+        autoCorners = corners
+        resetBtn.visibility = View.VISIBLE
         cropView.visibility = View.VISIBLE
         setNextBusy(false)
     }
@@ -378,6 +387,7 @@ class AiScannerActivity : ComponentActivity() {
         result = out
         busy = false
         cropView.visibility = View.GONE
+        resetBtn.visibility = View.GONE
         reviewView.setImageBitmap(out)
         reviewView.visibility = View.VISIBLE
         stripScroll.visibility = View.VISIBLE
@@ -398,6 +408,7 @@ class AiScannerActivity : ComponentActivity() {
         autoMode = true
 
         cropView.visibility = View.GONE
+        resetBtn.visibility = View.GONE
         reviewView.setImageBitmap(null)
         reviewView.visibility = View.GONE
         previewView.visibility = View.VISIBLE
@@ -443,13 +454,20 @@ class AiScannerActivity : ComponentActivity() {
         captureExec.execute {
             try {
                 val dir = File(cacheDir, "scan").apply { mkdirs() }
-                val file = File(dir, "ai_scan_${System.currentTimeMillis()}.jpg")
-                file.outputStream().use { res.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                val stamp = System.currentTimeMillis()
+                val isBook = bookMode
+                val file = if (isBook) File(dir, "ai_book_$stamp.pdf") else File(dir, "ai_scan_$stamp.jpg")
+                if (isBook) {
+                    writeSpreadPdf(res, file)
+                } else {
+                    file.outputStream().use { res.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                }
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                val mime = if (isBook) "application/pdf" else "image/jpeg"
                 mainHandler.post {
                     startActivity(Intent(this, SignEditorActivity::class.java).apply {
                         action = Intent.ACTION_VIEW
-                        setDataAndType(uri, "image/jpeg")
+                        setDataAndType(uri, mime)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     })
                     setResult(RESULT_OK)
@@ -462,6 +480,37 @@ class AiScannerActivity : ComponentActivity() {
                     Toast.makeText(this, "ছবি সংরক্ষণ করা যায়নি", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    // Shows a white flash for a moment when the shutter fires
+    private fun flashShutter() {
+        shutterFlash.animate().cancel()
+        shutterFlash.alpha = 0.7f
+        shutterFlash.animate().alpha(0f).setDuration(260).start()
+    }
+
+    // Book mode: the spread is cut at the spine into two pages, saved as one PDF
+    private fun writeSpreadPdf(spread: Bitmap, file: File) {
+        val half = spread.width / 2
+        val pages = listOf(
+            Bitmap.createBitmap(spread, 0, 0, half, spread.height),
+            Bitmap.createBitmap(spread, half, 0, spread.width - half, spread.height)
+        )
+        val pdf = android.graphics.pdf.PdfDocument()
+        try {
+            pages.forEachIndexed { i, pg ->
+                // Two pixels per PDF point keeps the page size reasonable
+                val pw = pg.width / 2
+                val ph = pg.height / 2
+                val info = android.graphics.pdf.PdfDocument.PageInfo.Builder(pw, ph, i + 1).create()
+                val page = pdf.startPage(info)
+                page.canvas.drawBitmap(pg, null, android.graphics.RectF(0f, 0f, pw.toFloat(), ph.toFloat()), null)
+                pdf.finishPage(page)
+            }
+            file.outputStream().use { pdf.writeTo(it) }
+        } finally {
+            pdf.close()
         }
     }
 
@@ -605,6 +654,10 @@ class AiScannerActivity : ComponentActivity() {
             updatePill()
         })
         stripRow.addView(stripItem("✂", "Crop", cropOn) { toggleCrop() })
+        stripRow.addView(stripItem("📖", "Book", bookMode) {
+            bookMode = !bookMode
+            renderStrip()
+        })
         stripRow.addView(stripItem("⏱", "Auto Shot", autoShot) {
             autoShot = !autoShot
             stableSince = 0L
@@ -740,10 +793,27 @@ class AiScannerActivity : ComponentActivity() {
             isClickable = true
             setOnClickListener { onNext() }
         }
+        resetBtn = TextView(this).apply {
+            text = "↺ Auto"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Theme.TEXT)
+            setTypeface(null, Typeface.BOLD)
+            background = bordered(Theme.SURFACE_HI, Theme.BORDER, 16)
+            visibility = View.GONE
+            isClickable = true
+            // Puts the corners back where the page was first detected
+            setOnClickListener {
+                val r = raw
+                val a = autoCorners
+                if (r != null && a != null) cropView.setImage(r, a)
+            }
+        }
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(retakeBtn, LinearLayout.LayoutParams(0, dp(52), 1f))
+            addView(resetBtn, LinearLayout.LayoutParams(0, dp(52), 0.8f).apply { setMargins(dp(10), 0, 0, 0) })
             addView(nextBtn, LinearLayout.LayoutParams(0, dp(52), 1.6f).apply { setMargins(dp(12), 0, 0, 0) })
         }
 
@@ -755,11 +825,17 @@ class AiScannerActivity : ComponentActivity() {
             addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)).apply { topMargin = dp(12) })
         }
 
+        // White flash on capture, a quick sign that the photo was taken
+        shutterFlash = View(this).apply {
+            setBackgroundColor(Color.WHITE)
+            alpha = 0f
+        }
         val root = FrameLayout(this).apply { setBackgroundColor(Theme.BG) }
         root.addView(previewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(reviewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(cropView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(shutterFlash, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(topBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP))
         root.addView(
             pill,
