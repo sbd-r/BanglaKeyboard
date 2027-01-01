@@ -217,22 +217,9 @@ class MainActivity : Activity() {
         }
     }
 
-    // Opens the ML Kit scanner; its result comes back in onActivityResult
+    // Opens the AI document scanner (live edge detection, auto-crop, filters)
     private fun startScan() {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(30)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_PDF)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-        val scanner: GmsDocumentScanner = GmsDocumentScanning.getClient(options)
-        scanner.getStartScanIntent(this)
-            .addOnSuccessListener { sender ->
-                startIntentSenderForResult(sender, scanRequest, null, 0, 0, 0)
-            }
-            .addOnFailureListener {
-                Toast.makeText(this, "Scanner could not start", Toast.LENGTH_SHORT).show()
-            }
+        startActivity(Intent(this, AiScannerActivity::class.java))
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
