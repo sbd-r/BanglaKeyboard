@@ -128,7 +128,7 @@ class SignStudioActivity : Activity() {
                 isHorizontalScrollBarEnabled = false
                 addView(savedRow)
             }, blockLp(dp(70)))
-            addView(bottom, blockLp(dp(54)).apply { topMargin = dp(8) })
+            addView(this@SignStudioActivity.bottom, blockLp(dp(54)).apply { topMargin = dp(8) })
         }
     }
 
